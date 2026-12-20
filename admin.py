@@ -141,7 +141,7 @@ async def g_card(gid):
         w = await core.winners_rows(gid)
         text += "\n\n🏆 Победители:\n" + ("\n".join(core.mention(u) for u in w) or "—")
     rows = [[B("📤 Опубликовать", f"adm:pub:{gid}"), B("📨 Пост мне", f"adm:post:{gid}")],
-            [B("👥 Участники CSV", f"adm:csv:{gid}")]]
+            [B("👥 Участники CSV", f"adm:csv:{gid}"), B("🔄 Обновить кнопки", f"adm:ref:{gid}")]]
     rows.append([B("🎲 Завершить сейчас", f"adm:fin:{gid}")] if active else [B("🔁 Реролл", f"adm:rr:{gid}")])
     rows.append([B("🗑 Удалить", f"adm:del:{gid}")])
     rows.append([B("⬅️ К списку", "adm:list")])
@@ -177,6 +177,13 @@ async def gpost(c: CallbackQuery, bot: Bot):
         await bot.send_photo(c.from_user.id, g["photo"], caption=core.post_text(g), reply_markup=kbd)
     else:
         await bot.send_message(c.from_user.id, core.post_text(g), reply_markup=kbd)
+
+
+@router.callback_query(F.data.startswith("adm:ref:"))
+async def gref(c: CallbackQuery, bot: Bot):
+    g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (int(c.data.split(":")[2]),))
+    n = await core.refresh_posts(bot, g)
+    await c.answer(f"Обновлено постов: {n}", show_alert=True)
 
 
 @router.callback_query(F.data.startswith("adm:csv:"))

@@ -61,8 +61,11 @@ def mode_of(g):
 def join_url(g):
     """Кнопка в посте: режим «мини-приложение» открывает Mini App, режим «бот» — чат с ботом."""
     gid = g["id"]
-    if mode_of(g) == "app" and config.MINIAPP_SHORTNAME:
-        return f"https://t.me/{config.BOT_USERNAME}/{config.MINIAPP_SHORTNAME}?startapp=g{gid}"
+    if mode_of(g) == "app":
+        if config.MINIAPP_SHORTNAME:  # Direct Link: t.me/<бот>/<имя>?startapp=g<ID>
+            return f"https://t.me/{config.BOT_USERNAME}/{config.MINIAPP_SHORTNAME}?startapp=g{gid}"
+        if config.MAIN_APP:  # Main App: t.me/<бот>?startapp=g<ID>
+            return f"https://t.me/{config.BOT_USERNAME}?startapp=g{gid}"
     return f"https://t.me/{config.BOT_USERNAME}?start=g{gid}"
 
 
@@ -79,6 +82,21 @@ async def send_post(bot: Bot, g, chat):
         "INSERT INTO posts VALUES(?,?,?)", (g["id"], str(msg.chat.id), msg.message_id)
     )
     return msg
+
+
+async def refresh_posts(bot: Bot, g):
+    """Обновляет кнопку «Участвовать» во всех опубликованных постах розыгрыша."""
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="🎁 Участвовать", url=join_url(g))]])
+    ok = 0
+    for p in await db.fetchall("SELECT * FROM posts WHERE giveaway_id=?", (g["id"],)):
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=p["chat_id"], message_id=p["message_id"], reply_markup=kb)
+            ok += 1
+        except Exception:
+            pass  # «not modified» или нет доступа — не страшно
+    return ok
 
 
 async def winners_rows(gid):

@@ -47,6 +47,8 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(admin.router)
     dp.include_router(user.router)
+    for g in await db.fetchall("SELECT * FROM giveaways WHERE status='active'"):
+        await core.refresh_posts(bot, g)  # подтянуть актуальные ссылки в старых постах
     asyncio.create_task(scheduler(bot))
     await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)

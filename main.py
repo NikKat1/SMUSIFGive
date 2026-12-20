@@ -16,6 +16,7 @@ import user
 import web
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger('aiohttp.access').setLevel(logging.WARNING)
 
 
 async def scheduler(bot):
@@ -32,7 +33,7 @@ async def scheduler(bot):
 
 async def main():
     if not config.BOT_TOKEN or not config.OWNER_ID:
-        raise SystemExit("Задайте BOT_TOKEN и OWNER_ID в переменных окружения")
+        raise SystemExit("Не заданы секретные переменные BOT_TOKEN и/или OWNER_ID (OWNER_ID — число)")
     await db.init()
     await db.upsert_user(config.OWNER_ID, None, "Owner")
     bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))

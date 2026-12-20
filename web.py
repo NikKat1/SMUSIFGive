@@ -97,7 +97,8 @@ async def api_giveaway(request):
         "title": g["title"], "description": g["description"], "prize": g["prize"],
         "winners": g["winners"], "ends": g["ends"], "ends_text": core.fmt(g["ends"]),
         "active": active, "joined": bool(joined), "participants": await core.count(gid),
-        "winners_list": [], "captcha": make_captcha(user["id"]) if active and not joined else None,
+        "winners_list": [], "mode": core.mode_of(g), "bot": config.BOT_USERNAME,
+        "captcha": make_captcha(user["id"]) if active and not joined and core.mode_of(g) == "app" else None,
     }
     if g["status"] == "finished":
         out["winners_list"] = [
@@ -108,9 +109,12 @@ async def api_giveaway(request):
 
 async def api_join(request):
     data, user = await _auth(request)
+    gid = int(data.get("id"))
+    g0 = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (gid,))
+    if g0 and core.mode_of(g0) == "bot":
+        return web.json_response({"status": "usebot"})
     if not check_captcha(user["id"], data.get("token", ""), data.get("answer", "")):
         return web.json_response({"status": "captcha"})
-    gid = int(data.get("id"))
     st = await core.join(gid, user["id"])
     if st == "ok":
         try:

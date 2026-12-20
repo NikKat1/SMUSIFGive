@@ -54,15 +54,21 @@ def post_text(g):
     return "\n\n".join(parts)
 
 
-def join_url(gid):
-    if config.MINIAPP_SHORTNAME:
+def mode_of(g):
+    return (g["mode"] or "app") if "mode" in g.keys() else "app"
+
+
+def join_url(g):
+    """Кнопка в посте: режим «мини-приложение» открывает Mini App, режим «бот» — чат с ботом."""
+    gid = g["id"]
+    if mode_of(g) == "app" and config.MINIAPP_SHORTNAME:
         return f"https://t.me/{config.BOT_USERNAME}/{config.MINIAPP_SHORTNAME}?startapp=g{gid}"
     return f"https://t.me/{config.BOT_USERNAME}?start=g{gid}"
 
 
 async def send_post(bot: Bot, g, chat):
     kb = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="🎁 Участвовать", url=join_url(g["id"]))]]
+        inline_keyboard=[[InlineKeyboardButton(text="🎁 Участвовать", url=join_url(g))]]
     )
     text = post_text(g)
     if g["photo"]:

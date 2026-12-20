@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS admins(
 CREATE TABLE IF NOT EXISTS giveaways(
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, description TEXT, prize TEXT,
   winners INTEGER, ends INTEGER, photo TEXT, status TEXT DEFAULT 'active',
-  created INTEGER, created_by INTEGER);
+  created INTEGER, created_by INTEGER, mode TEXT DEFAULT 'app');
 CREATE TABLE IF NOT EXISTS participants(
   giveaway_id INTEGER, user_id INTEGER, joined INTEGER,
   PRIMARY KEY(giveaway_id, user_id));
@@ -31,6 +31,10 @@ async def init():
     _db = await aiosqlite.connect(os.path.join(config.DATA_DIR, "smusifgive.db"))
     _db.row_factory = aiosqlite.Row
     await _db.executescript(SCHEMA)
+    async with _db.execute("PRAGMA table_info(giveaways)") as cur:
+        cols = [r["name"] for r in await cur.fetchall()]
+    if "mode" not in cols:
+        await _db.execute("ALTER TABLE giveaways ADD COLUMN mode TEXT DEFAULT 'app'")
     await _db.commit()
 
 

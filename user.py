@@ -19,7 +19,7 @@ def B(t, d):
     return InlineKeyboardButton(text=t, callback_data=d)
 
 
-async def user_kb(g, uid):
+async def user_kb(g, uid, auto=False):
     rows = []
     if g["status"] == "active" and g["ends"] > time.time():
         joined = await db.fetchone(
@@ -27,21 +27,23 @@ async def user_kb(g, uid):
         )
         if joined:
             rows.append([B("✅ Вы участвуете", "noop")])
-        else:
-            if config.BASE_URL:
+        elif not auto:
+            if core.mode_of(g) == "app" and config.BASE_URL:
                 rows.append([InlineKeyboardButton(
-                    text="🎁 Участвовать",
+                    text="📱 Открыть мини-приложение",
                     web_app=WebAppInfo(url=f"{config.BASE_URL}/?g={g['id']}"))])
-            rows.append([B("🤖 Участвовать в боте", f"cap:{g['id']}")])
+                rows.append([B("🤖 Участвовать в боте", f"cap:{g['id']}")])
+            else:
+                rows.append([B("🎁 Участвовать", f"cap:{g['id']}")])
     rows.append([B("⬅️ К списку", "list")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def card(target: Message, gid, uid):
+async def card(target: Message, gid, uid, auto=False):
     g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (gid,))
     if not g:
         return await target.answer("Розыгрыш не найден.")
-    kb = await user_kb(g, uid)
+    kb = await user_kb(g, uid, auto)
     text = core.post_text(g)
     if g["status"] != "active":
         text += "\n\n🏁 Розыгрыш завершён"
@@ -56,8 +58,6 @@ async def menu(target: Message, uid):
         "SELECT id,title FROM giveaways WHERE status='active' AND ends>? ORDER BY ends", (int(time.time()),)
     )
     kb = [[B(f"🎁 {r['title'][:40]}", f"g:{r['id']}")] for r in rows]
-    if await core.is_admin(uid):
-        kb.append([B("⚙️ Админ-панель", "adm:home")])
     text = "👋 <b>SmusifGive</b> — честные розыгрыши.\nБез обязательных подписок."
     text += "\n\nАктивные розыгрыши:" if rows else "\n\nСейчас активных розыгрышей нет."
     await target.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
@@ -68,7 +68,16 @@ async def start(m: Message, command: CommandObject):
     await db.upsert_tg_user(m.from_user)
     arg = command.args or ""
     if arg.startswith("g") and arg[1:].isdigit():
-        return await card(m, int(arg[1:]), m.from_user.id)
+        gid = int(arg[1:])
+        g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (gid,))
+        if g and core.mode_of(g) == "bot" and g["status"] == "active" and g["ends"] > time.time():
+            joined = await db.fetchone(
+                "SELECT 1 FROM participants WHERE giveaway_id=? AND user_id=?", (gid, m.from_user.id))
+            await card(m, gid, m.from_user.id, auto=True)
+            if not joined:
+                await send_captcha(m, m.from_user.id, gid)
+            return
+        return await card(m, gid, m.from_user.id)
     await menu(m, m.from_user.id)
 
 
@@ -101,18 +110,21 @@ async def noop(c: CallbackQuery):
     await c.answer("Вы уже участвуете 🍀")
 
 
+async def send_captcha(target: Message, uid, gid):
+    target_e = random.choice(EMOJIS)
+    opts = random.sample(EMOJIS, 4)
+    if target_e not in opts:
+        opts[0] = target_e
+    random.shuffle(opts)
+    PENDING[(uid, gid)] = (target_e, time.time())
+    kb = InlineKeyboardMarkup(inline_keyboard=[[B(e, f"ok:{gid}:{e}") for e in opts]])
+    await target.answer(f"Проверка: нажмите {target_e}", reply_markup=kb)
+
+
 @router.callback_query(F.data.startswith("cap:"))
 async def cap(c: CallbackQuery):
-    gid = int(c.data[4:])
-    target = random.choice(EMOJIS)
-    opts = random.sample(EMOJIS, 4)
-    if target not in opts:
-        opts[0] = target
-    random.shuffle(opts)
-    PENDING[(c.from_user.id, gid)] = (target, time.time())
-    kb = InlineKeyboardMarkup(inline_keyboard=[[B(e, f"ok:{gid}:{e}") for e in opts]])
     await c.answer()
-    await c.message.answer(f"Проверка: нажмите {target}", reply_markup=kb)
+    return await send_captcha(c.message, c.from_user.id, int(c.data[4:]))
 
 
 @router.callback_query(F.data.startswith("ok:"))

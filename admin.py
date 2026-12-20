@@ -29,7 +29,7 @@ router.callback_query.filter(IsAdmin())
 
 
 class New(StatesGroup):
-    title = State(); desc = State(); prize = State(); winners = State(); ends = State(); photo = State()
+    title = State(); desc = State(); prize = State(); winners = State(); ends = State(); photo = State(); mode = State()
 
 
 class Pub(StatesGroup):
@@ -134,6 +134,7 @@ async def g_card(gid):
     active = g["status"] == "active"
     text = (f"🎁 <b>#{gid} {esc(g['title'])}</b>\n"
             f"Статус: {'🟢 активен' if active else '🏁 завершён'}\n"
+            f"Режим: {'📱 мини-приложение' if core.mode_of(g) == 'app' else '🤖 бот'}\n"
             f"Приз: {esc(g['prize'])}\nПобедителей: {g['winners']}\n"
             f"Итоги: {fmt(g['ends'])} МСК\n👥 Участников: <b>{n}</b>")
     if not active:
@@ -171,7 +172,7 @@ async def gopen(c: CallbackQuery):
 async def gpost(c: CallbackQuery, bot: Bot):
     g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (int(c.data.split(":")[2]),))
     await c.answer("Отправил ниже — перешлите в канал")
-    kbd = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🎁 Участвовать", url=core.join_url(g["id"]))]])
+    kbd = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🎁 Участвовать", url=core.join_url(g))]])
     if g["photo"]:
         await bot.send_photo(c.from_user.id, g["photo"], caption=core.post_text(g), reply_markup=kbd)
     else:
@@ -273,13 +274,30 @@ async def n_photo(m: Message, state: FSMContext):
         photo = m.photo[-1].file_id
     elif (m.text or "").strip() != "-":
         return await m.answer("Пришлите фото или «-».")
+    await state.update_data(photo=photo)
+    await state.set_state(New.mode)
+    await m.answer(
+        "📍 <b>Где проводить розыгрыш?</b>\n\n"
+        "<b>Мини-приложение</b> — по кнопке «Участвовать» открывается красивая страница с таймером. "
+        "Есть и запасная кнопка участия в боте.\n\n"
+        "<b>Бот</b> — по кнопке открывается чат с ботом, участие через проверку-эмодзи. "
+        "Надёжнее для тех, у кого не грузится мини-приложение.\n\n"
+        "Участники и итоги общие и синхронизируются в обоих режимах.",
+        reply_markup=kb([B("📱 Мини-приложение", "adm:mode:app"), B("🤖 Бот", "adm:mode:bot")], HOME))
+
+
+@router.callback_query(New.mode, F.data.startswith("adm:mode:"))
+async def n_mode(c: CallbackQuery, state: FSMContext):
     d = await state.get_data()
     await state.clear()
+    mode = c.data.split(":")[2]
     _, gid = await db.execute(
-        "INSERT INTO giveaways(title,description,prize,winners,ends,photo,created,created_by) VALUES(?,?,?,?,?,?,?,?)",
-        (d["title"], d["desc"], d["prize"], d["winners"], d["ends"], photo, int(time.time()), m.from_user.id))
+        "INSERT INTO giveaways(title,description,prize,winners,ends,photo,created,created_by,mode) VALUES(?,?,?,?,?,?,?,?,?)",
+        (d["title"], d["desc"], d["prize"], d["winners"], d["ends"], d.get("photo", ""),
+         int(time.time()), c.from_user.id, mode))
+    await c.answer("Создано")
     t, k = await g_card(gid)
-    await m.answer("✅ Создано!\n\n" + t, reply_markup=k)
+    await show(c, "✅ Создано!\n\n" + t, k)
 
 
 # ---------- публикация ----------

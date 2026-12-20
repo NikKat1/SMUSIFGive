@@ -112,8 +112,10 @@ async def api_list(request):
     now = int(time.time())
     rows = list(await db.fetchall(
         "SELECT * FROM giveaways WHERE status='active' AND ends>? ORDER BY ends", (now,)))
+    # завершённые показываем только тем, кто в них участвовал
     rows += list(await db.fetchall(
-        "SELECT * FROM giveaways WHERE NOT (status='active' AND ends>?) ORDER BY id DESC LIMIT 10", (now,)))
+        "SELECT g.* FROM giveaways g JOIN participants p ON p.giveaway_id=g.id AND p.user_id=? "
+        "WHERE NOT (g.status='active' AND g.ends>?) ORDER BY g.id DESC LIMIT 10", (user["id"], now)))
     out = []
     for g in rows:
         joined = await db.fetchone(

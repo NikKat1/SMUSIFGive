@@ -33,8 +33,10 @@ async def init():
     await _db.executescript(SCHEMA)
     async with _db.execute("PRAGMA table_info(giveaways)") as cur:
         cols = [r["name"] for r in await cur.fetchall()]
-    if "mode" not in cols:
-        await _db.execute("ALTER TABLE giveaways ADD COLUMN mode TEXT DEFAULT 'app'")
+    for col, typ in (("mode", "TEXT DEFAULT 'app'"), ("btn_text", "TEXT"),
+                     ("btn_emoji", "TEXT"), ("btn_emoji_fb", "TEXT")):
+        if col not in cols:
+            await _db.execute(f"ALTER TABLE giveaways ADD COLUMN {col} {typ}")
     await _db.commit()
 
 

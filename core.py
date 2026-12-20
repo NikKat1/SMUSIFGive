@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
@@ -84,15 +85,44 @@ def join_url(g):
     return f"https://t.me/{config.BOT_USERNAME}?start=g{gid}"
 
 
-async def send_post(bot: Bot, g, chat):
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="🎁 Участвовать", url=join_url(g))]]
-    )
+def btn_plain(g):
+    """Текст кнопки без иконки (для обычных кнопок бота)."""
+    text = g["btn_text"] or "Участвовать"
+    fb = (g["btn_emoji_fb"] or "🎁") if g["btn_emoji"] else ("" if g["btn_text"] else "🎁")
+    return f"{fb} {text}".strip()
+
+
+def post_kb(g, icon=True):
+    """Кнопка поста: свой текст и премиум-эмодзи сбоку (icon_custom_emoji_id)."""
+    text = g["btn_text"] or "Участвовать"
+    kw = {}
+    if g["btn_emoji"] and icon:
+        kw["icon_custom_emoji_id"] = g["btn_emoji"]
+    else:
+        text = btn_plain(g)
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text=text, url=join_url(g), **kw)]])
+
+
+async def _try_kb(g, fn):
+    """Пробуем с премиум-иконкой; если Telegram её не принял — без иконки."""
+    try:
+        return await fn(post_kb(g, True))
+    except TelegramBadRequest as e:
+        if g["btn_emoji"] and any(w in str(e).upper() for w in ("BUTTON", "EMOJI", "ICON")):
+            return await fn(post_kb(g, False))
+        raise
+
+
+async def send_card(bot: Bot, g, chat):
     text = post_text(g)
     if g["photo"]:
-        msg = await bot.send_photo(chat, g["photo"], caption=text, reply_markup=kb)
-    else:
-        msg = await bot.send_message(chat, text, reply_markup=kb)
+        return await _try_kb(g, lambda kb: bot.send_photo(chat, g["photo"], caption=text, reply_markup=kb))
+    return await _try_kb(g, lambda kb: bot.send_message(chat, text, reply_markup=kb))
+
+
+async def send_post(bot: Bot, g, chat):
+    msg = await send_card(bot, g, chat)
     await db.execute(
         "INSERT INTO posts VALUES(?,?,?)", (g["id"], str(msg.chat.id), msg.message_id)
     )
@@ -101,13 +131,11 @@ async def send_post(bot: Bot, g, chat):
 
 async def refresh_posts(bot: Bot, g):
     """Обновляет кнопку «Участвовать» во всех опубликованных постах розыгрыша."""
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="🎁 Участвовать", url=join_url(g))]])
     ok = 0
     for p in await db.fetchall("SELECT * FROM posts WHERE giveaway_id=?", (g["id"],)):
         try:
-            await bot.edit_message_reply_markup(
-                chat_id=p["chat_id"], message_id=p["message_id"], reply_markup=kb)
+            await _try_kb(g, lambda kb, p=p: bot.edit_message_reply_markup(
+                chat_id=p["chat_id"], message_id=p["message_id"], reply_markup=kb))
             ok += 1
         except Exception:
             pass  # «not modified» или нет доступа — не страшно

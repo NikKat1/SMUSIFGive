@@ -34,7 +34,7 @@ async def user_kb(g, uid, auto=False):
                     web_app=WebAppInfo(url=f"{config.BASE_URL}/?g={g['id']}"))])
                 rows.append([B("🤖 Участвовать в боте", f"cap:{g['id']}")])
             else:
-                rows.append([B("🎁 Участвовать", f"cap:{g['id']}")])
+                rows.append([B(core.btn_plain(g), f"cap:{g['id']}")])
     rows.append([B("⬅️ К списку", "list")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

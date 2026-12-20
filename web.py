@@ -1,5 +1,6 @@
 import base64  # noqa: F401
 import hashlib
+import logging
 import hmac
 import json
 import os
@@ -98,6 +99,8 @@ async def api_giveaway(request):
         "winners": g["winners"], "ends": g["ends"], "ends_text": core.fmt(g["ends"]),
         "active": active, "joined": bool(joined), "participants": await core.count(gid),
         "winners_list": [], "mode": core.mode_of(g), "bot": config.BOT_USERNAME,
+        "has_photo": bool(g["photo"]), "btn_text": g["btn_text"] or "Участвовать",
+        "btn_fb": (g["btn_emoji_fb"] or "🎁") if g["btn_emoji"] else ("" if g["btn_text"] else "🎁"),
         "captcha": make_captcha(user["id"]) if active and not joined and core.mode_of(g) == "app" else None,
     }
     if g["status"] == "finished":
@@ -123,7 +126,8 @@ async def api_list(request):
         out.append({
             "id": g["id"], "title": g["title"], "prize": g["prize"], "ends_text": core.fmt(g["ends"]),
             "active": g["status"] == "active" and g["ends"] > now, "joined": bool(joined),
-            "participants": await core.count(g["id"]), "mode": core.mode_of(g)})
+            "participants": await core.count(g["id"]), "mode": core.mode_of(g),
+            "has_photo": bool(g["photo"])})
     return web.json_response({"items": out})
 
 
@@ -146,6 +150,27 @@ async def api_join(request):
     return web.json_response({"status": st, "participants": await core.count(gid)})
 
 
+async def photo(request):
+    """Картинка розыгрыша берётся из Telegram по file_id и кэшируется на диске."""
+    try:
+        g = await db.fetchone("SELECT photo FROM giveaways WHERE id=?", (int(request.match_info["gid"]),))
+    except ValueError:
+        raise web.HTTPNotFound()
+    if not g or not g["photo"]:
+        raise web.HTTPNotFound()
+    folder = os.path.join(config.DATA_DIR, "photos")
+    path = os.path.join(folder, hashlib.sha1(g["photo"].encode()).hexdigest() + ".jpg")
+    if not os.path.exists(path):
+        try:
+            os.makedirs(folder, exist_ok=True)
+            f = await request.app["bot"].get_file(g["photo"])
+            await request.app["bot"].download_file(f.file_path, destination=path)
+        except Exception:
+            logging.exception("photo download failed")
+            raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
+
+
 async def index(request):
     return web.FileResponse(os.path.join(HERE, "webapp", "index.html"))
 
@@ -158,4 +183,5 @@ def create_app(bot):
     app.router.add_post("/api/giveaway", api_giveaway)
     app.router.add_post("/api/join", api_join)
     app.router.add_post("/api/list", api_list)
+    app.router.add_get("/photo/{gid}", photo)
     return app

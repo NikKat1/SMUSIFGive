@@ -32,6 +32,10 @@ class New(StatesGroup):
     title = State(); desc = State(); prize = State(); winners = State(); ends = State(); photo = State(); mode = State()
 
 
+class Btn(StatesGroup):
+    text = State(); emoji = State()
+
+
 class Pub(StatesGroup):
     chat = State()
 
@@ -141,7 +145,8 @@ async def g_card(gid):
         w = await core.winners_rows(gid)
         text += f"\n\n{core.em('trophy')} Победители:\n" + ("\n".join(core.mention(u) for u in w) or "—")
     rows = [[B("📤 Опубликовать", f"adm:pub:{gid}"), B("📨 Пост мне", f"adm:post:{gid}")],
-            [B("👥 Участники CSV", f"adm:csv:{gid}"), B("🔄 Обновить кнопки", f"adm:ref:{gid}")]]
+            [B("👥 Участники CSV", f"adm:csv:{gid}"), B("🔄 Обновить кнопки", f"adm:ref:{gid}")],
+            [B("✏️ Текст и эмодзи кнопки", f"adm:btn:{gid}")]]
     rows.append([B("🎲 Завершить сейчас", f"adm:fin:{gid}")] if active else [B("🔁 Реролл", f"adm:rr:{gid}")])
     rows.append([B("🗑 Удалить", f"adm:del:{gid}")])
     rows.append([B("⬅️ К списку", "adm:list")])
@@ -172,11 +177,7 @@ async def gopen(c: CallbackQuery):
 async def gpost(c: CallbackQuery, bot: Bot):
     g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (int(c.data.split(":")[2]),))
     await c.answer("Отправил ниже — перешлите в канал")
-    kbd = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🎁 Участвовать", url=core.join_url(g))]])
-    if g["photo"]:
-        await bot.send_photo(c.from_user.id, g["photo"], caption=core.post_text(g), reply_markup=kbd)
-    else:
-        await bot.send_message(c.from_user.id, core.post_text(g), reply_markup=kbd)
+    await core.send_card(bot, g, c.from_user.id)
 
 
 @router.callback_query(F.data.startswith("adm:ref:"))
@@ -446,3 +447,43 @@ async def ban_who(m: Message, state: FSMContext):
     await db.execute("UPDATE users SET banned=? WHERE id=?", (new, uid))
     await state.clear()
     await m.answer(f"{'🚫 Забанен' if new else '✅ Разбанен'}: {core.mention(u)}", reply_markup=kb(HOME))
+
+
+# ---------- текст и премиум-эмодзи кнопки ----------
+@router.callback_query(F.data.regexp(r"^adm:btn:\d+$"))
+async def btn_start(c: CallbackQuery, state: FSMContext):
+    await state.set_state(Btn.text)
+    await state.update_data(gid=int(c.data.split(":")[2]))
+    await c.answer()
+    await show(c, "✏️ Пришлите текст кнопки (до 30 символов).\n«-» — вернуть «Участвовать».", CANCEL)
+
+
+@router.message(Btn.text, F.text)
+async def btn_text(m: Message, state: FSMContext):
+    t = m.text.strip()
+    await state.update_data(text=None if t == "-" else t[:30])
+    await state.set_state(Btn.emoji)
+    await m.answer("Теперь премиум-эмодзи сбоку от текста: пришлите сообщение с премиум-эмодзи "
+                   "или его ID цифрами.\n«-» — без эмодзи.", reply_markup=CANCEL)
+
+
+@router.message(Btn.emoji, F.text)
+async def btn_emoji(m: Message, state: FSMContext, bot: Bot):
+    t = m.text.strip()
+    emo = fb = None
+    for e in (m.entities or []):
+        if e.type == "custom_emoji":
+            emo, fb = e.custom_emoji_id, e.extract_from(m.text)
+            break
+    if not emo and t.isdigit() and len(t) >= 10:
+        emo, fb = t, "🎁"
+    if not emo and t != "-":
+        return await m.answer("Не нашёл премиум-эмодзи. Пришлите его в сообщении, ID цифрами или «-».")
+    d = await state.get_data()
+    await state.clear()
+    await db.execute("UPDATE giveaways SET btn_text=?, btn_emoji=?, btn_emoji_fb=? WHERE id=?",
+                     (d.get("text"), emo, fb, d["gid"]))
+    g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (d["gid"],))
+    n = await core.refresh_posts(bot, g)
+    text, kbd = await g_card(d["gid"])
+    await m.answer(f"✅ Кнопка обновлена (постов: {n})\n\n" + text, reply_markup=kbd)

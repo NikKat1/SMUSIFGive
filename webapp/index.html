@@ -70,6 +70,10 @@ background:linear-gradient(135deg,var(--ac),var(--ac2));box-shadow:0 8px 26px rg
 background:var(--card);border:1px solid var(--line)}
 .pill.ok{color:var(--ok);border-color:rgba(76,217,138,.4);background:rgba(76,217,138,.08)}
 .pill.end{color:var(--mut)}
+.btn.ghost{background:var(--card);box-shadow:none;border:1px solid var(--line);color:var(--tx)}
+.cond{flex:0 0 auto;text-align:center;font-size:13px;color:var(--mut);padding:0 4px;overflow-wrap:anywhere}
+.cond b{color:var(--tx)}
+.subtx{text-align:center;font-size:14px;color:var(--mut);padding:0 4px;overflow-wrap:anywhere}.subtx b{color:var(--tx)}
 .msg{min-height:16px;text-align:center;font-size:13px;color:var(--mut)}.msg.err{color:var(--err)}.msg.ok{color:var(--ok)}
 
 /* ---------- список ---------- */
@@ -155,6 +159,9 @@ function render() {
   if (ended) action = '<div class="pill end">🏁 Розыгрыш завершён</div>';
   else if (s.joined) action = '<div class="pill ok">✅ Вы участвуете. Удачи!</div>';
   else if (s.mode === 'bot') action = `<button class="btn" id="gobot">${label}</button>`;
+  else if (s.req && !s.req.ok) action = `<div class="subtx">📢 Для участия подпишитесь на <b>${esc(s.req.title)}</b></div>
+      ${s.req.err ? '' : `<button class="btn" id="subgo">📢 Подписаться</button>`}
+      <button class="btn ghost" id="subchk">✅ ${s.req.err ? 'Проверить ещё раз' : 'Я подписался, проверить'}</button>`;
   else action = `<div class="cap"><div class="q">${esc(s.captcha.q)}</div>
       <input id="ans" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="Ответ" autocomplete="off"></div>
       <button class="btn" id="go">${label}</button>`;
@@ -171,6 +178,7 @@ function render() {
       <h1>${esc(s.title)}</h1>
     </div>
     ${s.description ? `<div class="desc">${esc(s.description)}</div>` : ''}
+    ${s.req && !ended && !s.joined ? `<div class="cond">📢 Условие: подписка на <b>${esc(s.req.title)}</b></div>` : ''}
     <div class="info">
       <div class="cell pr"><small>Приз</small><b>${esc(s.prize)}</b></div>
       <div class="cell"><small>Участники</small><b id="cnt">${s.participants}</b></div>
@@ -189,8 +197,26 @@ function render() {
     const u = `https://t.me/${S.bot}?start=g${gid}`;
     if (tg && tg.openTelegramLink) { tg.openTelegramLink(u); setTimeout(() => tg.close(), 300); } else location.href = u;
   };
+  const sg = $('#subgo'); if (sg) sg.onclick = () => openLink(S.req.link);
+  const sc = $('#subchk'); if (sc) sc.onclick = checkSub;
+  if (s.req && s.req.err && !s.joined && s.active) note('Не удалось проверить подписку. Сообщите организатору.', 'err');
   const ans = $('#ans');
   if (ans) ans.onkeydown = e => { if (e.key === 'Enter') join(); };
+}
+
+function openLink(u) {
+  if (!u) return;
+  if (tg && tg.openTelegramLink && /^https:\/\/t\.me\//.test(u)) tg.openTelegramLink(u);
+  else if (tg && tg.openLink) tg.openLink(u);
+  else window.open(u, '_blank');
+}
+
+async function checkSub() {
+  const b = $('#subchk'); if (b) b.disabled = true;
+  await load();
+  if (S && S.req && !S.req.ok && !S.req.err && S.active && !S.joined) {
+    buzz('error'); note('Подписка не найдена. Подпишитесь и нажмите ещё раз', 'err');
+  }
 }
 
 async function join() {
@@ -201,9 +227,10 @@ async function join() {
     const r = await api('/api/join', {token: S.captcha.token, answer: ans});
     if (r.status === 'ok' || r.status === 'already') { buzz('success'); await load(); }
     else if (r.status === 'captcha') { buzz('error'); await load(); note('Неверный ответ, попробуйте ещё раз', 'err'); }
+    else if (r.status === 'notsub') { buzz('error'); await load(); note('Сначала подпишитесь на канал', 'err'); }
     else {
       buzz('error');
-      note({ended: 'Розыгрыш завершён', banned: 'Доступ ограничен', notfound: 'Розыгрыш не найден', usebot: 'Участие проходит в боте'}[r.status] || 'Ошибка', 'err');
+      note({ended: 'Розыгрыш завершён', banned: 'Доступ ограничен', notfound: 'Розыгрыш не найден', usebot: 'Участие проходит в боте', suberr: 'Не удалось проверить подписку'}[r.status] || 'Ошибка', 'err');
       go.disabled = false;
     }
   } catch (e) { note('Ошибка сети, попробуйте снова', 'err'); go.disabled = false; }

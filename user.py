@@ -61,13 +61,13 @@ async def menu(target: Message, uid):
     if config.BASE_URL:
         kb.append([InlineKeyboardButton(text="📱 Все розыгрыши", web_app=WebAppInfo(url=config.BASE_URL))])
     kb += [[B(f"🎁 {r['title'][:40]}", f"g:{r['id']}")] for r in rows]
-    text = "👋 <b>SmusifGive</b> — честные розыгрыши.\nБез обязательных подписок."
+    text = "👋 <b>SmusifGive</b> — честные розыгрыши."
     text += "\n\nАктивные розыгрыши:" if rows else "\n\nСейчас активных розыгрышей нет."
     await target.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
 
 @router.message(CommandStart())
-async def start(m: Message, command: CommandObject):
+async def start(m: Message, command: CommandObject, bot: Bot):
     await db.upsert_tg_user(m.from_user)
     arg = command.args or ""
     if arg.startswith("g") and arg[1:].isdigit():
@@ -78,7 +78,7 @@ async def start(m: Message, command: CommandObject):
                 "SELECT 1 FROM participants WHERE giveaway_id=? AND user_id=?", (gid, m.from_user.id))
             await card(m, gid, m.from_user.id, auto=True)
             if not joined:
-                await send_captcha(m, m.from_user.id, gid)
+                await begin(m, bot, m.from_user.id, gid)
             return
         return await card(m, gid, m.from_user.id)
     await menu(m, m.from_user.id)
@@ -113,6 +113,30 @@ async def noop(c: CallbackQuery):
     await c.answer("Вы уже участвуете 🍀")
 
 
+def sub_kb(g):
+    rows = []
+    if g["req_link"]:
+        rows.append([InlineKeyboardButton(text="📢 Подписаться", url=g["req_link"])])
+    rows.append([B("✅ Проверить подписку", f"sub:{g['id']}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def begin(target: Message, bot: Bot, uid, gid):
+    """Начало участия в боте: если нужна подписка — сначала проверяем её, потом капча."""
+    g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (gid,))
+    if not g:
+        return await target.answer("Розыгрыш не найден.")
+    if core.req_of(g):
+        s = await core.check_sub(bot, g, uid)
+        if s is None:
+            return await target.answer("⚠️ Не удалось проверить подписку. Сообщите организатору.")
+        if not s:
+            return await target.answer(
+                f"📢 Для участия подпишитесь на <b>{core.esc(g['req_title'] or 'канал')}</b>, "
+                "затем нажмите «Проверить подписку».", reply_markup=sub_kb(g))
+    await send_captcha(target, uid, gid)
+
+
 async def send_captcha(target: Message, uid, gid):
     target_e = random.choice(EMOJIS)
     opts = random.sample(EMOJIS, 4)
@@ -125,22 +149,47 @@ async def send_captcha(target: Message, uid, gid):
 
 
 @router.callback_query(F.data.startswith("cap:"))
-async def cap(c: CallbackQuery):
+async def cap(c: CallbackQuery, bot: Bot):
     await c.answer()
-    return await send_captcha(c.message, c.from_user.id, int(c.data[4:]))
+    await db.upsert_tg_user(c.from_user)
+    return await begin(c.message, bot, c.from_user.id, int(c.data[4:]))
+
+
+@router.callback_query(F.data.startswith("sub:"))
+async def sub_check(c: CallbackQuery, bot: Bot):
+    gid = int(c.data[4:])
+    g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (gid,))
+    if not g:
+        return await c.answer("Розыгрыш не найден", show_alert=True)
+    s = await core.check_sub(bot, g, c.from_user.id)
+    if s is None:
+        return await c.answer("Не удалось проверить подписку. Сообщите организатору.", show_alert=True)
+    if not s:
+        return await c.answer("Подписка не найдена. Подпишитесь и нажмите снова.", show_alert=True)
+    await c.answer("Подписка подтверждена ✅")
+    try:
+        await c.message.delete()
+    except Exception:
+        pass
+    await send_captcha(c.message, c.from_user.id, gid)
 
 
 @router.callback_query(F.data.startswith("ok:"))
-async def cap_ok(c: CallbackQuery):
+async def cap_ok(c: CallbackQuery, bot: Bot):
     _, gid, e = c.data.split(":", 2)
     gid = int(gid)
     p = PENDING.pop((c.from_user.id, gid), None)
     if not p or p[0] != e or time.time() - p[1] < 1:
         return await c.answer("Не прошло проверку, попробуйте снова", show_alert=True)
     await db.upsert_tg_user(c.from_user)
-    st = await core.join(gid, c.from_user.id)
+    st = await core.join(gid, c.from_user.id, bot)
     msg = {"ok": "✅ Вы участвуете! Удачи 🍀", "already": "Вы уже участвуете 🍀",
            "ended": "Розыгрыш завершён", "banned": "Доступ ограничен",
-           "notfound": "Розыгрыш не найден"}[st]
+           "notfound": "Розыгрыш не найден",
+           "notsub": "📢 Сначала подпишитесь на канал, затем нажмите «Проверить подписку».",
+           "suberr": "⚠️ Не удалось проверить подписку. Сообщите организатору."}[st]
     await c.answer()
+    if st == "notsub":
+        g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (gid,))
+        return await c.message.edit_text(msg, reply_markup=sub_kb(g))
     await c.message.edit_text(msg)

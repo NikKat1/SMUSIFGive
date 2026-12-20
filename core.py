@@ -67,7 +67,35 @@ def post_text(g):
         f"{em('users')} Победителей: {g['winners']}\n"
         f"{em('clock')} Итоги: {fmt(g['ends'])} МСК"
     )
+    if req_of(g):
+        t = esc(g["req_title"] or "канал")
+        link = g["req_link"]
+        who = f'<a href="{esc(link)}">{t}</a>' if link else f"<b>{t}</b>"
+        parts.append(f"📢 Условие: подписка на {who}")
     return "\n\n".join(parts)
+
+
+def req_of(g):
+    """ID канала, на который нужно подписаться для участия (или None)."""
+    return g["req_chat"] if "req_chat" in g.keys() and g["req_chat"] else None
+
+
+async def check_sub(bot: Bot, g, uid):
+    """True — подписан, False — не подписан, None — не удалось проверить (бот не админ и т.п.)."""
+    chat = req_of(g)
+    if not chat:
+        return True
+    try:
+        chat_id = int(chat) if str(chat).lstrip("-").isdigit() else chat
+        m = await bot.get_chat_member(chat_id, uid)
+    except Exception:
+        logging.exception("subscription check failed")
+        return None
+    if m.status in ("creator", "administrator", "member"):
+        return True
+    if m.status == "restricted":
+        return bool(getattr(m, "is_member", False))
+    return False
 
 
 def mode_of(g):
@@ -153,7 +181,7 @@ async def count(gid):
     return r["c"]
 
 
-async def join(gid, uid):
+async def join(gid, uid, bot: Bot):
     g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (gid,))
     if not g:
         return "notfound"
@@ -162,6 +190,12 @@ async def join(gid, uid):
     u = await db.fetchone("SELECT banned FROM users WHERE id=?", (uid,))
     if u and u["banned"]:
         return "banned"
+    if req_of(g):
+        s = await check_sub(bot, g, uid)
+        if s is None:
+            return "suberr"
+        if not s:
+            return "notsub"
     n, _ = await db.execute(
         "INSERT OR IGNORE INTO participants VALUES(?,?,?)", (gid, uid, int(time.time()))
     )

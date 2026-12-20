@@ -29,7 +29,8 @@ router.callback_query.filter(IsAdmin())
 
 
 class New(StatesGroup):
-    title = State(); desc = State(); prize = State(); winners = State(); ends = State(); photo = State(); mode = State()
+    title = State(); desc = State(); prize = State(); winners = State(); ends = State(); photo = State()
+    cond = State(); chan = State(); mode = State()
 
 
 class Btn(StatesGroup):
@@ -139,6 +140,7 @@ async def g_card(gid):
     text = (f"{core.em('gift')} <b>#{gid} {esc(g['title'])}</b>\n"
             f"Статус: {'🟢 активен' if active else '🏁 завершён'}\n"
             f"Режим: {'📱 мини-приложение' if core.mode_of(g) == 'app' else '🤖 бот'}\n"
+            f"Условие: {('📢 подписка на ' + esc(g['req_title'] or 'канал')) if core.req_of(g) else 'без условий'}\n"
             f"Приз: {esc(g['prize'])}\nПобедителей: {g['winners']}\n"
             f"Итоги: {fmt(g['ends'])} МСК\n{core.em('users')} Участников: <b>{n}</b>")
     if not active:
@@ -283,15 +285,72 @@ async def n_photo(m: Message, state: FSMContext):
     elif (m.text or "").strip() != "-":
         return await m.answer("Пришлите фото или «-».")
     await state.update_data(photo=photo)
-    await state.set_state(New.mode)
+    await state.set_state(New.cond)
     await m.answer(
-        "📍 <b>Где проводить розыгрыш?</b>\n\n"
-        "<b>Мини-приложение</b> — по кнопке «Участвовать» открывается красивая страница с таймером. "
-        "Есть и запасная кнопка участия в боте.\n\n"
-        "<b>Бот</b> — по кнопке открывается чат с ботом, участие через проверку-эмодзи. "
-        "Надёжнее для тех, у кого не грузится мини-приложение.\n\n"
-        "Участники и итоги общие и синхронизируются в обоих режимах.",
-        reply_markup=kb([B("📱 Мини-приложение", "adm:mode:app"), B("🤖 Бот", "adm:mode:bot")], HOME))
+        "📋 <b>Условие участия</b>\n\n"
+        "<b>Без условий</b> — участвовать может любой.\n"
+        "<b>Подписка на канал</b> — участник должен быть подписан на выбранный канал. "
+        "Подписка проверяется и в боте, и в мини-приложении.",
+        reply_markup=kb([B("✅ Без условий", "adm:cond:none"), B("📢 Подписка на канал", "adm:cond:sub")], HOME))
+
+
+MODE_TEXT = (
+    "📍 <b>Где проводить розыгрыш?</b>\n\n"
+    "<b>Мини-приложение</b> — по кнопке «Участвовать» открывается красивая страница с таймером. "
+    "Есть и запасная кнопка участия в боте.\n\n"
+    "<b>Бот</b> — по кнопке открывается чат с ботом, участие через проверку-эмодзи. "
+    "Надёжнее для тех, у кого не грузится мини-приложение.\n\n"
+    "Участники и итоги общие и синхронизируются в обоих режимах.")
+MODE_KB = kb([B("📱 Мини-приложение", "adm:mode:app"), B("🤖 Бот", "adm:mode:bot")], HOME)
+
+
+@router.callback_query(New.cond, F.data.startswith("adm:cond:"))
+async def n_cond(c: CallbackQuery, state: FSMContext):
+    await c.answer()
+    if c.data.endswith(":sub"):
+        await state.set_state(New.chan)
+        return await show(c, "📢 Пришлите @username или ID канала, либо перешлите оттуда сообщение.\n"
+                             "Бот должен быть админом этого канала — иначе подписку не проверить.", CANCEL)
+    await state.update_data(req_chat=None, req_title=None, req_link=None)
+    await state.set_state(New.mode)
+    await show(c, MODE_TEXT, MODE_KB)
+
+
+@router.message(New.chan)
+async def n_chan(m: Message, state: FSMContext, bot: Bot):
+    fo = getattr(m, "forward_origin", None)
+    chat = getattr(getattr(fo, "chat", None), "id", None) or (m.text or "").strip()
+    if not chat:
+        return await m.answer("Не понял. Пришлите @username, ID канала или пересланное из него сообщение.")
+    if isinstance(chat, str):
+        for p in ("https://t.me/", "http://t.me/", "t.me/"):
+            if chat.startswith(p):
+                chat = "@" + chat[len(p):].split("/")[0].split("?")[0]
+        if chat.lstrip("-").isdigit():
+            chat = int(chat)
+        elif not chat.startswith("@"):
+            chat = "@" + chat
+    try:
+        ch = await bot.get_chat(chat)
+        me = await bot.get_me()
+        mem = await bot.get_chat_member(ch.id, me.id)
+    except Exception as e:
+        return await m.answer(f"❌ Не нашёл канал или бота в нём: {esc(str(e))}\n\n"
+                              "Добавьте бота в канал админом и пришлите канал снова.")
+    if mem.status not in ("administrator", "creator"):
+        return await m.answer("❌ Бот не админ этого канала. Сделайте его админом и пришлите канал снова.")
+    link = f"https://t.me/{ch.username}" if ch.username else (getattr(ch, "invite_link", None) or "")
+    if not link:
+        try:
+            link = await bot.export_chat_invite_link(ch.id)
+        except Exception:
+            return await m.answer("❌ Канал приватный, а у бота нет права приглашать пользователей. "
+                                  "Дайте боту это право (или сделайте у канала публичный @username) и пришлите снова.")
+    title = (ch.title or ch.username or "канал")[:60]
+    await state.update_data(req_chat=str(ch.id), req_title=title, req_link=link)
+    await state.set_state(New.mode)
+    await m.answer(f"✅ Условие: подписка на <b>{esc(title)}</b>")
+    await m.answer(MODE_TEXT, reply_markup=MODE_KB)
 
 
 @router.callback_query(New.mode, F.data.startswith("adm:mode:"))
@@ -300,9 +359,10 @@ async def n_mode(c: CallbackQuery, state: FSMContext):
     await state.clear()
     mode = c.data.split(":")[2]
     _, gid = await db.execute(
-        "INSERT INTO giveaways(title,description,prize,winners,ends,photo,created,created_by,mode) VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO giveaways(title,description,prize,winners,ends,photo,created,created_by,mode,"
+        "req_chat,req_title,req_link) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         (d["title"], d["desc"], d["prize"], d["winners"], d["ends"], d.get("photo", ""),
-         int(time.time()), c.from_user.id, mode))
+         int(time.time()), c.from_user.id, mode, d.get("req_chat"), d.get("req_title"), d.get("req_link")))
     await c.answer("Создано")
     t, k = await g_card(gid)
     await show(c, "✅ Создано!\n\n" + t, k)

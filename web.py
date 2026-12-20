@@ -94,6 +94,13 @@ async def api_giveaway(request):
     joined = await db.fetchone(
         "SELECT 1 FROM participants WHERE giveaway_id=? AND user_id=?", (gid, user["id"]))
     active = g["status"] == "active" and g["ends"] > time.time()
+    req = None
+    sub_ok = True
+    if core.req_of(g):
+        if active and not joined:
+            sub_ok = await core.check_sub(request.app["bot"], g, user["id"])
+        req = {"title": g["req_title"] or "канал", "link": g["req_link"] or "",
+               "ok": sub_ok is True, "err": sub_ok is None}
     out = {
         "title": g["title"], "description": g["description"], "prize": g["prize"],
         "winners": g["winners"], "ends": g["ends"], "ends_text": core.fmt(g["ends"]),
@@ -101,7 +108,8 @@ async def api_giveaway(request):
         "winners_list": [], "mode": core.mode_of(g), "bot": config.BOT_USERNAME,
         "has_photo": bool(g["photo"]), "btn_text": g["btn_text"] or "Участвовать",
         "btn_fb": (g["btn_emoji_fb"] or "🎁") if g["btn_emoji"] else ("" if g["btn_text"] else "🎁"),
-        "captcha": make_captcha(user["id"]) if active and not joined and core.mode_of(g) == "app" else None,
+        "captcha": make_captcha(user["id"]) if active and not joined and core.mode_of(g) == "app" and sub_ok is True else None,
+        "req": req,
     }
     if g["status"] == "finished":
         out["winners_list"] = [
@@ -139,7 +147,7 @@ async def api_join(request):
         return web.json_response({"status": "usebot"})
     if not check_captcha(user["id"], data.get("token", ""), data.get("answer", "")):
         return web.json_response({"status": "captcha"})
-    st = await core.join(gid, user["id"])
+    st = await core.join(gid, user["id"], request.app["bot"])
     if st == "ok":
         try:
             g = await db.fetchone("SELECT title FROM giveaways WHERE id=?", (gid,))

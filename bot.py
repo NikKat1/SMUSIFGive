@@ -18,8 +18,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-ADMIN_IDS_RAW = os.getenv("ADMIN_IDS", "").strip()
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9070500163:AAHCyMAc0h7msOc9cMeSHoas6TIPlYirIBc").strip()
+ADMIN_IDS_RAW = os.getenv("ADMIN_IDS", "985545005, 6811659941").strip()
 ADMIN_IDS = [int(x.strip()) for x in ADMIN_IDS_RAW.split(",") if x.strip().isdigit()]
 DB_NAME = os.getenv("DB_NAME", "giveaway.db")
 # =============================================

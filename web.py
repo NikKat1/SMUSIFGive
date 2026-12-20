@@ -107,6 +107,24 @@ async def api_giveaway(request):
     return web.json_response(out)
 
 
+async def api_list(request):
+    data, user = await _auth(request)
+    now = int(time.time())
+    rows = list(await db.fetchall(
+        "SELECT * FROM giveaways WHERE status='active' AND ends>? ORDER BY ends", (now,)))
+    rows += list(await db.fetchall(
+        "SELECT * FROM giveaways WHERE NOT (status='active' AND ends>?) ORDER BY id DESC LIMIT 10", (now,)))
+    out = []
+    for g in rows:
+        joined = await db.fetchone(
+            "SELECT 1 FROM participants WHERE giveaway_id=? AND user_id=?", (g["id"], user["id"]))
+        out.append({
+            "id": g["id"], "title": g["title"], "prize": g["prize"], "ends_text": core.fmt(g["ends"]),
+            "active": g["status"] == "active" and g["ends"] > now, "joined": bool(joined),
+            "participants": await core.count(g["id"]), "mode": core.mode_of(g)})
+    return web.json_response({"items": out})
+
+
 async def api_join(request):
     data, user = await _auth(request)
     gid = int(data.get("id"))
@@ -137,4 +155,5 @@ def create_app(bot):
     app.router.add_get("/health", lambda r: web.Response(text="ok"))
     app.router.add_post("/api/giveaway", api_giveaway)
     app.router.add_post("/api/join", api_join)
+    app.router.add_post("/api/list", api_list)
     return app

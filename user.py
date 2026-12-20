@@ -57,7 +57,10 @@ async def menu(target: Message, uid):
     rows = await db.fetchall(
         "SELECT id,title FROM giveaways WHERE status='active' AND ends>? ORDER BY ends", (int(time.time()),)
     )
-    kb = [[B(f"🎁 {r['title'][:40]}", f"g:{r['id']}")] for r in rows]
+    kb = []
+    if config.BASE_URL:
+        kb.append([InlineKeyboardButton(text="📱 Все розыгрыши", web_app=WebAppInfo(url=config.BASE_URL))])
+    kb += [[B(f"🎁 {r['title'][:40]}", f"g:{r['id']}")] for r in rows]
     text = "👋 <b>SmusifGive</b> — честные розыгрыши.\nБез обязательных подписок."
     text += "\n\nАктивные розыгрыши:" if rows else "\n\nСейчас активных розыгрышей нет."
     await target.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))

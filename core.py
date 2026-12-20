@@ -15,6 +15,21 @@ esc = html.escape
 rnd = random.SystemRandom()
 
 
+EMOJI = {
+    "gift": ("5197562739203024650", "🎁"),
+    "trophy": ("5224663433084967389", "🏆"),
+    "users": ("5204419113325209623", "👥"),
+    "clock": ("5197692060668306571", "⏰"),
+    "party": ("5199721428420700120", "🎉"),
+}
+
+
+def em(name):
+    """Премиум-эмодзи Telegram (для обычного аккаунта/бота без прав отобразится обычный эмодзи)."""
+    i, fallback = EMOJI[name]
+    return f'<tg-emoji emoji-id="{i}">{fallback}</tg-emoji>' if config.PREMIUM_EMOJI else fallback
+
+
 def fmt(ts):
     return datetime.fromtimestamp(ts, MSK).strftime("%H:%M %d.%m.%Y")
 
@@ -43,13 +58,13 @@ def mention(u):
 
 
 def post_text(g):
-    parts = [f"🎁 <b>{esc(g['title'])}</b>"]
+    parts = [f"{em('gift')} <b>{esc(g['title'])}</b>"]
     if g["description"]:
         parts.append(esc(g["description"]))
     parts.append(
-        f"🏆 Приз: <b>{esc(g['prize'])}</b>\n"
-        f"👥 Победителей: {g['winners']}\n"
-        f"⏰ Итоги: {fmt(g['ends'])} МСК"
+        f"{em('trophy')} Приз: <b>{esc(g['prize'])}</b>\n"
+        f"{em('users')} Победителей: {g['winners']}\n"
+        f"{em('clock')} Итоги: {fmt(g['ends'])} МСК"
     )
     return "\n\n".join(parts)
 
@@ -144,13 +159,13 @@ async def finish(bot: Bot, gid, reroll=False):
         wl = "\n".join(f"{i}. {mention(u)}" for i, u in enumerate(picked, 1))
     else:
         wl = "Участников не было 😔"
-    result = f"🏁 <b>Итоги «{esc(g['title'])}»</b>\n\n🏆 Победители:\n{wl}"
+    result = f"🏁 <b>Итоги «{esc(g['title'])}»</b>\n\n{em('trophy')} Победители:\n{wl}"
 
     for u in picked:
         try:
             await bot.send_message(
                 u["id"],
-                f"🎉 Вы победили в розыгрыше «{esc(g['title'])}»!\n"
+                f"{em('party')} Вы победили в розыгрыше «{esc(g['title'])}»!\n"
                 f"Приз: <b>{esc(g['prize'])}</b>\nОрганизатор свяжется с вами.",
             )
         except Exception:
@@ -173,7 +188,7 @@ async def finish(bot: Bot, gid, reroll=False):
             pass
 
     n = await count(gid)
-    admin_text = result + f"\n\n👥 Всего участников: {n}"
+    admin_text = result + f"\n\n{em('users')} Всего участников: {n}"
     for aid in await admin_ids():
         if aid:
             try:

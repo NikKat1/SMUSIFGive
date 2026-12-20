@@ -132,14 +132,14 @@ async def g_card(gid):
         return "Не найден", kb(HOME)
     n = await core.count(gid)
     active = g["status"] == "active"
-    text = (f"🎁 <b>#{gid} {esc(g['title'])}</b>\n"
+    text = (f"{core.em('gift')} <b>#{gid} {esc(g['title'])}</b>\n"
             f"Статус: {'🟢 активен' if active else '🏁 завершён'}\n"
             f"Режим: {'📱 мини-приложение' if core.mode_of(g) == 'app' else '🤖 бот'}\n"
             f"Приз: {esc(g['prize'])}\nПобедителей: {g['winners']}\n"
-            f"Итоги: {fmt(g['ends'])} МСК\n👥 Участников: <b>{n}</b>")
+            f"Итоги: {fmt(g['ends'])} МСК\n{core.em('users')} Участников: <b>{n}</b>")
     if not active:
         w = await core.winners_rows(gid)
-        text += "\n\n🏆 Победители:\n" + ("\n".join(core.mention(u) for u in w) or "—")
+        text += f"\n\n{core.em('trophy')} Победители:\n" + ("\n".join(core.mention(u) for u in w) or "—")
     rows = [[B("📤 Опубликовать", f"adm:pub:{gid}"), B("📨 Пост мне", f"adm:post:{gid}")],
             [B("👥 Участники CSV", f"adm:csv:{gid}"), B("🔄 Обновить кнопки", f"adm:ref:{gid}")]]
     rows.append([B("🎲 Завершить сейчас", f"adm:fin:{gid}")] if active else [B("🔁 Реролл", f"adm:rr:{gid}")])

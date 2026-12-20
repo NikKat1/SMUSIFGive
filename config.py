@@ -40,5 +40,6 @@ PORT = int(os.getenv("PORT", "3000") or 3000)
 MINIAPP_SHORTNAME = os.getenv("MINIAPP_SHORTNAME", "").strip().strip("/")
 # Включено ли Main App у бота в BotFather (ссылка t.me/<бот>?startapp=...)
 MAIN_APP = os.getenv("MAIN_APP", "1").strip() not in ("0", "false", "no")
+PREMIUM_EMOJI = os.getenv("PREMIUM_EMOJI", "1").strip() not in ("0", "false", "no")
 DATA_DIR = os.getenv("DATA_DIR", "data")
 BOT_USERNAME = ""  # заполняется при старте

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SmusifGive</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#0c0c12;--card:#15151f;--line:#23232f;--tx:#f2f2f7;--mut:#8b8b9e;--ac:#8b7bff;--ac2:#c07bff;--ok:#4cd98a;--err:#ff6b7a}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--tx);font:16px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;
+display:flex;justify-content:center;padding:max(16px,env(safe-area-inset-top)) 16px 24px;
+background-image:radial-gradient(600px 300px at 50% -80px,rgba(139,123,255,.22),transparent)}
+.wrap{width:100%;max-width:460px;display:flex;flex-direction:column;gap:14px;padding-top:12px}
+.logo{text-align:center;color:var(--mut);font-size:13px;letter-spacing:.18em;text-transform:uppercase}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px}
+.emoji{font-size:44px;text-align:center;margin-bottom:6px}
+h1{font-size:23px;text-align:center;line-height:1.25}
+.desc{color:var(--mut);text-align:center;margin-top:8px;font-size:15px;white-space:pre-wrap}
+.prize{margin-top:16px;text-align:center;padding:12px;border-radius:14px;background:rgba(139,123,255,.1);border:1px solid rgba(139,123,255,.25)}
+.prize small{display:block;color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.1em}
+.prize b{font-size:18px}
+.stats{display:flex;gap:10px;margin-top:14px}
+.stat{flex:1;text-align:center;padding:12px 6px;border-radius:14px;border:1px solid var(--line)}
+.stat b{display:block;font-size:20px}.stat span{color:var(--mut);font-size:12px}
+.timer{display:flex;gap:8px;margin-top:14px;justify-content:center}
+.t{min-width:58px;text-align:center;padding:10px 6px;border-radius:12px;background:#0f0f17;border:1px solid var(--line)}
+.t b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.t span{font-size:11px;color:var(--mut)}
+.cap{display:flex;gap:10px;align-items:center;margin-top:18px}
+.cap .q{flex:1;padding:14px;border-radius:14px;background:#0f0f17;border:1px solid var(--line);text-align:center;font-weight:600;letter-spacing:.05em}
+.cap input{width:90px;padding:14px;border-radius:14px;border:1px solid var(--line);background:#0f0f17;color:var(--tx);font-size:18px;text-align:center;outline:none}
+.cap input:focus{border-color:var(--ac)}
+.hint{color:var(--mut);font-size:12px;text-align:center;margin-top:8px}
+button{width:100%;margin-top:14px;padding:16px;border:0;border-radius:16px;font-size:17px;font-weight:600;color:#fff;
+background:linear-gradient(135deg,var(--ac),var(--ac2));cursor:pointer;transition:.15s}
+button:active{transform:scale(.98)}button:disabled{opacity:.5}
+.msg{text-align:center;margin-top:14px;font-weight:600}.ok{color:var(--ok)}.err{color:var(--err)}
+.win{margin-top:14px;text-align:left;padding:12px 14px;border-radius:14px;border:1px solid var(--line)}
+.win div{padding:3px 0}
+.hide{display:none}
+.skeleton{height:220px;animation:p 1.2s infinite alternate}@keyframes p{to{opacity:.4}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="logo">SmusifGive</div>
+  <div id="app" class="card skeleton"></div>
+</div>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#0c0c12'); tg.setBackgroundColor('#0c0c12'); } catch(e){} }
+const $ = s => document.querySelector(s);
+const app = $('#app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const qs = new URLSearchParams(location.search);
+const gid = qs.get('g') || ((tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '').replace(/^g/, '');
+let state = null, timer = null;
+
+async function api(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({initData: tg ? tg.initData : '', id: gid, ...body})});
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+function note(text, cls) { const m = $('#msg'); if (m) { m.className = 'msg ' + (cls || ''); m.textContent = text; } }
+function buzz(t) { try { tg.HapticFeedback.notificationOccurred(t); } catch (e) {} }
+
+function tick() {
+  const left = Math.max(0, state.ends - Math.floor(Date.now() / 1000));
+  const v = [Math.floor(left / 86400), Math.floor(left % 86400 / 3600), Math.floor(left % 3600 / 60), left % 60];
+  document.querySelectorAll('.t b').forEach((el, i) => el.textContent = String(v[i]).padStart(2, '0'));
+  if (left === 0 && state.active) { clearInterval(timer); load(); }
+}
+
+function render() {
+  const s = state;
+  let action = '';
+  if (s.winners_list.length || (!s.active && !s.joined && s.ends * 1000 < Date.now())) {
+    action = `<div class="msg">🏁 Розыгрыш завершён</div>` +
+      (s.winners_list.length ? `<div class="win"><b>🏆 Победители</b>${s.winners_list.map(w => `<div>${esc(w)}</div>`).join('')}</div>` : '');
+  } else if (!s.active) {
+    action = `<div class="msg">🏁 Розыгрыш завершён</div>`;
+  } else if (s.joined) {
+    action = `<div class="msg ok">✅ Вы участвуете. Удачи!</div>`;
+  } else {
+    action = `<div class="cap"><div class="q">${esc(s.captcha.q)}</div><input id="ans" inputmode="numeric" maxlength="3" placeholder="?"></div>
+      <div class="hint">Быстрая проверка, что вы не бот</div>
+      <button id="go">🎁 Участвовать</button><div id="msg" class="msg"></div>`;
+  }
+  app.className = 'card';
+  app.innerHTML = `<div class="emoji">🎁</div><h1>${esc(s.title)}</h1>
+    ${s.description ? `<div class="desc">${esc(s.description)}</div>` : ''}
+    <div class="prize"><small>Приз</small><b>${esc(s.prize)}</b></div>
+    <div class="stats"><div class="stat"><b id="cnt">${s.participants}</b><span>участников</span></div>
+    <div class="stat"><b>${s.winners}</b><span>победителей</span></div></div>
+    ${s.active ? `<div class="timer"><div class="t"><b>00</b><span>дн</span></div><div class="t"><b>00</b><span>час</span></div><div class="t"><b>00</b><span>мин</span></div><div class="t"><b>00</b><span>сек</span></div></div>
+    <div class="hint">Итоги: ${esc(s.ends_text)} МСК</div>` : ''}
+    ${action}`;
+  clearInterval(timer);
+  if (s.active) { tick(); timer = setInterval(tick, 1000); }
+  const go = $('#go');
+  if (go) go.onclick = join;
+}
+
+async function join() {
+  const ans = $('#ans').value.trim();
+  if (!ans) return note('Введите ответ', 'err');
+  const go = $('#go'); go.disabled = true;
+  try {
+    const r = await api('/api/join', {token: state.captcha.token, answer: ans});
+    if (r.status === 'ok' || r.status === 'already') { buzz('success'); await load(); }
+    else if (r.status === 'captcha') { buzz('error'); await load(); note('Неверный ответ, попробуйте ещё раз', 'err'); }
+    else { buzz('error'); note({ended: 'Розыгрыш завершён', banned: 'Доступ ограничен', notfound: 'Розыгрыш не найден'}[r.status] || 'Ошибка', 'err'); go.disabled = false; }
+  } catch (e) { note('Ошибка сети, попробуйте снова', 'err'); go.disabled = false; }
+}
+
+async function load() {
+  if (!gid) { app.className = 'card'; app.innerHTML = '<div class="msg">Откройте розыгрыш из поста или из бота</div>'; return; }
+  if (!tg || !tg.initData) { app.className = 'card'; app.innerHTML = '<div class="msg err">Откройте эту страницу через Telegram</div>'; return; }
+  try {
+    const r = await api('/api/giveaway', {});
+    if (r.error) { app.className = 'card'; app.innerHTML = '<div class="msg">Розыгрыш не найден</div>'; return; }
+    state = r; render();
+  } catch (e) { app.className = 'card'; app.innerHTML = '<div class="msg err">Не удалось загрузить. Попробуйте позже.</div>'; }
+}
+load();
+</script>
+</body>
+</html>

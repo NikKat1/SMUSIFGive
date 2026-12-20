@@ -1,0 +1,136 @@
+import base64  # noqa: F401
+import hashlib
+import hmac
+import json
+import os
+import random
+import time
+from urllib.parse import parse_qsl
+
+from aiohttp import web
+
+import config
+import core
+import db
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SECRET = hashlib.sha256((config.BOT_TOKEN + ":captcha").encode()).digest()
+HITS = {}
+
+
+def verify_init(init_data):
+    """Проверка подписи Telegram WebApp initData. Возвращает dict пользователя или None."""
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        got = pairs.pop("hash")
+        check = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+        key = hmac.new(b"WebAppData", config.BOT_TOKEN.encode(), hashlib.sha256).digest()
+        calc = hmac.new(key, check.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calc, got):
+            return None
+        if time.time() - int(pairs.get("auth_date", 0)) > 86400:
+            return None
+        return json.loads(pairs["user"])
+    except Exception:
+        return None
+
+
+def _sig(uid, ts, exp, ans):
+    return hmac.new(SECRET, f"{uid}:{ts}:{exp}:{ans}".encode(), hashlib.sha256).hexdigest()
+
+
+def make_captcha(uid):
+    a, b = random.randint(2, 9), random.randint(2, 9)
+    ts = int(time.time())
+    exp = ts + 300
+    return {"q": f"{a} + {b} = ?", "token": f"{ts}:{exp}.{_sig(uid, ts, exp, a + b)}"}
+
+
+def check_captcha(uid, token, answer):
+    try:
+        head, sig = token.split(".")
+        ts, exp = map(int, head.split(":"))
+        now = time.time()
+        if now > exp or now - ts < 1.5:
+            return False
+        return hmac.compare_digest(sig, _sig(uid, ts, exp, int(str(answer).strip())))
+    except Exception:
+        return False
+
+
+def rate_ok(uid):
+    now = time.time()
+    hits = [t for t in HITS.get(uid, []) if now - t < 60]
+    hits.append(now)
+    HITS[uid] = hits
+    return len(hits) <= 12
+
+
+async def _auth(request):
+    try:
+        data = await request.json()
+    except Exception:
+        raise web.HTTPBadRequest()
+    user = verify_init(data.get("initData", ""))
+    if not user:
+        raise web.HTTPUnauthorized(text="bad init data")
+    if not rate_ok(user["id"]):
+        raise web.HTTPTooManyRequests()
+    await db.upsert_user(user["id"], user.get("username"), " ".join(
+        x for x in (user.get("first_name"), user.get("last_name")) if x))
+    return data, user
+
+
+async def api_giveaway(request):
+    data, user = await _auth(request)
+    try:
+        gid = int(data.get("id"))
+    except Exception:
+        return web.json_response({"error": "notfound"})
+    g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (gid,))
+    if not g:
+        return web.json_response({"error": "notfound"})
+    joined = await db.fetchone(
+        "SELECT 1 FROM participants WHERE giveaway_id=? AND user_id=?", (gid, user["id"]))
+    active = g["status"] == "active" and g["ends"] > time.time()
+    out = {
+        "title": g["title"], "description": g["description"], "prize": g["prize"],
+        "winners": g["winners"], "ends": g["ends"], "ends_text": core.fmt(g["ends"]),
+        "active": active, "joined": bool(joined), "participants": await core.count(gid),
+        "winners_list": [], "captcha": make_captcha(user["id"]) if active and not joined else None,
+    }
+    if g["status"] == "finished":
+        out["winners_list"] = [
+            ("@" + w["username"]) if w["username"] else (w["name"] or str(w["id"]))
+            for w in await core.winners_rows(gid)]
+    return web.json_response(out)
+
+
+async def api_join(request):
+    data, user = await _auth(request)
+    if not check_captcha(user["id"], data.get("token", ""), data.get("answer", "")):
+        return web.json_response({"status": "captcha"})
+    gid = int(data.get("id"))
+    st = await core.join(gid, user["id"])
+    if st == "ok":
+        try:
+            g = await db.fetchone("SELECT title FROM giveaways WHERE id=?", (gid,))
+            await request.app["bot"].send_message(
+                user["id"], f"✅ Вы участвуете в розыгрыше «{core.esc(g['title'])}». Удачи 🍀")
+        except Exception:
+            pass
+    return web.json_response({"status": st, "participants": await core.count(gid)})
+
+
+async def index(request):
+    return web.FileResponse(os.path.join(HERE, "webapp", "index.html"))
+
+
+def create_app(bot):
+    app = web.Application()
+    app["bot"] = bot
+    app.router.add_get("/", index)
+    app.router.add_get("/health", lambda r: web.Response(text="ok"))
+    app.router.add_post("/api/giveaway", api_giveaway)
+    app.router.add_post("/api/join", api_join)
+    return app

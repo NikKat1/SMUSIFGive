@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS participants(
   giveaway_id INTEGER, user_id INTEGER, joined INTEGER,
   PRIMARY KEY(giveaway_id, user_id));
 CREATE TABLE IF NOT EXISTS winners(giveaway_id INTEGER, user_id INTEGER);
+CREATE TABLE IF NOT EXISTS rerolled(giveaway_id INTEGER, user_id INTEGER, PRIMARY KEY(giveaway_id, user_id));
 CREATE TABLE IF NOT EXISTS posts(giveaway_id INTEGER, chat_id TEXT, message_id INTEGER);
 """
 
@@ -38,6 +39,18 @@ async def init():
                      ("req_chat", "TEXT"), ("req_title", "TEXT"), ("req_link", "TEXT")):
         if col not in cols:
             await _db.execute(f"ALTER TABLE giveaways ADD COLUMN {col} {typ}")
+    # номер места победителя (для переразыгрыша одного места)
+    async with _db.execute("PRAGMA table_info(winners)") as cur:
+        wcols = [r["name"] for r in await cur.fetchall()]
+    if "place" not in wcols:
+        await _db.execute("ALTER TABLE winners ADD COLUMN place INTEGER")
+    async with _db.execute(
+            "SELECT rowid AS r, giveaway_id AS g FROM winners WHERE place IS NULL ORDER BY giveaway_id, rowid") as cur:
+        old = await cur.fetchall()
+    cnt = {}
+    for r in old:
+        cnt[r["g"]] = cnt.get(r["g"], 0) + 1
+        await _db.execute("UPDATE winners SET place=? WHERE rowid=?", (cnt[r["g"]], r["r"]))
     await _db.commit()
 
 

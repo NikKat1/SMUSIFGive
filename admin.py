@@ -9,7 +9,7 @@ from aiogram.filters import BaseFilter, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardButton,
-                           InlineKeyboardMarkup, Message)
+                           InlineKeyboardMarkup, Message, WebAppInfo)
 
 import config
 import core
@@ -65,12 +65,16 @@ HOME = [B("⬅️ Меню", "adm:home")]
 CANCEL = kb(HOME)
 
 
-def home_kb():
-    return kb(
+def home_kb(webapp=False):
+    rows = [
         [B("📊 Статистика", "adm:stats"), B("🎁 Розыгрыши", "adm:list")],
         [B("➕ Создать", "adm:new"), B("👮 Админы", "adm:admins")],
         [B("📣 Рассылка", "adm:bc"), B("🚫 Баны", "adm:ban")],
-    )
+    ]
+    if webapp and config.BASE_URL:  # кнопка с web_app работает только в личке с ботом
+        rows.append([InlineKeyboardButton(text="📱 Админ-панель (мини-апп)",
+                                          web_app=WebAppInfo(url=f"{config.BASE_URL}/?admin=1"))])
+    return kb(*rows)
 
 
 async def show(c: CallbackQuery, text, markup=None):
@@ -101,14 +105,14 @@ async def resolve_user(m: Message):
 @router.message(Command("admin"))
 async def admin_cmd(m: Message, state: FSMContext):
     await state.clear()
-    await m.answer("⚙️ <b>Админ-панель SmusifGive</b>", reply_markup=home_kb())
+    await m.answer("⚙️ <b>Админ-панель SmusifGive</b>", reply_markup=home_kb(m.chat.type == "private"))
 
 
 @router.callback_query(F.data == "adm:home")
 async def home(c: CallbackQuery, state: FSMContext):
     await state.clear()
     await c.answer()
-    await show(c, "⚙️ <b>Админ-панель SmusifGive</b>", home_kb())
+    await show(c, "⚙️ <b>Админ-панель SmusifGive</b>", home_kb(c.message.chat.type == "private"))
 
 
 @router.callback_query(F.data == "adm:stats")
@@ -145,11 +149,13 @@ async def g_card(gid):
             f"Итоги: {fmt(g['ends'])} МСК\n{core.em('users')} Участников: <b>{n}</b>")
     if not active:
         w = await core.winners_rows(gid)
-        text += f"\n\n{core.em('trophy')} Победители:\n" + ("\n".join(core.mention(u) for u in w) or "—")
+        text += f"\n\n{core.em('trophy')} Победители:\n" + (
+            "\n".join(f"{i}. {core.mention(u)}" for i, u in enumerate(w, 1)) or "—")
     rows = [[B("📤 Опубликовать", f"adm:pub:{gid}"), B("📨 Пост мне", f"adm:post:{gid}")],
             [B("👥 Участники CSV", f"adm:csv:{gid}"), B("🔄 Обновить кнопки", f"adm:ref:{gid}")],
             [B("✏️ Текст и эмодзи кнопки", f"adm:btn:{gid}")]]
-    rows.append([B("🎲 Завершить сейчас", f"adm:fin:{gid}")] if active else [B("🔁 Реролл", f"adm:rr:{gid}")])
+    rows.append([B("🎲 Завершить сейчас", f"adm:fin:{gid}")] if active else
+                [B("🔁 Реролл всех", f"adm:rr:{gid}"), B("🎯 Переиграть место", f"adm:rp:{gid}")])
     rows.append([B("🗑 Удалить", f"adm:del:{gid}")])
     rows.append([B("⬅️ К списку", "adm:list")])
     return text, kb(*rows)
@@ -219,6 +225,45 @@ async def do_finish(c: CallbackQuery, bot: Bot):
     await core.finish(bot, gid, reroll=True)
     t, k = await g_card(gid)
     await show(c, t, k)
+
+
+RR_ERR = {"notfound": "Розыгрыш не найден", "notfinished": "Розыгрыш ещё не завершён",
+          "noplace": "Такого места нет", "nocandidates": "Некого выбрать: нет других участников"}
+
+
+@router.callback_query(F.data.regexp(r"^adm:rp:\d+$"))
+async def rp_list(c: CallbackQuery):
+    gid = int(c.data.split(":")[2])
+    w = await core.winners_rows(gid)
+    if not w:
+        return await c.answer("Победителей нет", show_alert=True)
+    btn = [[B(f"{i}. {u['name'] or u['id']}"[:40], f"adm:rp:{gid}:{i}")] for i, u in enumerate(w, 1)]
+    await c.answer()
+    await show(c, "🎯 <b>Какое место переиграть?</b>\nОстальные победители останутся.",
+               kb(*btn, [B("⬅️ Назад", f"adm:g:{gid}")]))
+
+
+@router.callback_query(F.data.regexp(r"^adm:rp:\d+:\d+$"))
+async def rp_confirm(c: CallbackQuery):
+    _, _, gid, place = c.data.split(":")
+    w = list(await core.winners_rows(int(gid)))
+    u = next((x for x in w if x["place"] == int(place)), None)
+    if not u:
+        return await c.answer("Такого места нет", show_alert=True)
+    await c.answer()
+    await show(c, f"Переиграть место <b>{place}</b> ({core.mention(u)})?\nОстальные победители останутся, пост обновится.",
+               kb([B("✅ Да", f"adm:rpok:{gid}:{place}"), B("Нет", f"adm:rp:{gid}")]))
+
+
+@router.callback_query(F.data.regexp(r"^adm:rpok:\d+:\d+$"))
+async def rp_do(c: CallbackQuery, bot: Bot):
+    _, _, gid, place = c.data.split(":")
+    r = await core.reroll_one(bot, int(gid), int(place))
+    if r.get("error"):
+        return await c.answer(RR_ERR.get(r["error"], "Ошибка"), show_alert=True)
+    await c.answer("Готово")
+    t, k = await g_card(int(gid))
+    await show(c, f"🔁 Место {place} переиграно: {core.mention(r['new'])}\n\n" + t, k)
 
 
 @router.callback_query(F.data.regexp(r"^adm:delok:\d+$"))
@@ -322,32 +367,11 @@ async def n_chan(m: Message, state: FSMContext, bot: Bot):
     chat = getattr(getattr(fo, "chat", None), "id", None) or (m.text or "").strip()
     if not chat:
         return await m.answer("Не понял. Пришлите @username, ID канала или пересланное из него сообщение.")
-    if isinstance(chat, str):
-        for p in ("https://t.me/", "http://t.me/", "t.me/"):
-            if chat.startswith(p):
-                chat = "@" + chat[len(p):].split("/")[0].split("?")[0]
-        if chat.lstrip("-").isdigit():
-            chat = int(chat)
-        elif not chat.startswith("@"):
-            chat = "@" + chat
     try:
-        ch = await bot.get_chat(chat)
-        me = await bot.get_me()
-        mem = await bot.get_chat_member(ch.id, me.id)
-    except Exception as e:
-        return await m.answer(f"❌ Не нашёл канал или бота в нём: {esc(str(e))}\n\n"
-                              "Добавьте бота в канал админом и пришлите канал снова.")
-    if mem.status not in ("administrator", "creator"):
-        return await m.answer("❌ Бот не админ этого канала. Сделайте его админом и пришлите канал снова.")
-    link = f"https://t.me/{ch.username}" if ch.username else (getattr(ch, "invite_link", None) or "")
-    if not link:
-        try:
-            link = await bot.export_chat_invite_link(ch.id)
-        except Exception:
-            return await m.answer("❌ Канал приватный, а у бота нет права приглашать пользователей. "
-                                  "Дайте боту это право (или сделайте у канала публичный @username) и пришлите снова.")
-    title = (ch.title or ch.username or "канал")[:60]
-    await state.update_data(req_chat=str(ch.id), req_title=title, req_link=link)
+        chat_id, title, link = await core.resolve_channel(bot, core.norm_chat(chat))
+    except ValueError as e:
+        return await m.answer("❌ " + esc(str(e)))
+    await state.update_data(req_chat=chat_id, req_title=title, req_link=link)
     await state.set_state(New.mode)
     await m.answer(f"✅ Условие: подписка на <b>{esc(title)}</b>")
     await m.answer(MODE_TEXT, reply_markup=MODE_KB)

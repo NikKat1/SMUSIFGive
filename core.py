@@ -106,6 +106,41 @@ async def check_sub(bot: Bot, g, uid):
     return False
 
 
+def norm_chat(raw):
+    """@username / ID / ссылка t.me -> то, что понимает Telegram API."""
+    chat = raw
+    if isinstance(chat, str):
+        chat = chat.strip()
+        for p in ("https://t.me/", "http://t.me/", "t.me/"):
+            if chat.startswith(p):
+                chat = "@" + chat[len(p):].split("/")[0].split("?")[0]
+        if chat.lstrip("-").isdigit():
+            chat = int(chat)
+        elif chat and not chat.startswith("@"):
+            chat = "@" + chat
+    return chat
+
+
+async def resolve_channel(bot: Bot, chat):
+    """(chat_id, название, ссылка) канала для обязательной подписки, либо ValueError с понятным текстом."""
+    try:
+        ch = await bot.get_chat(chat)
+        me = await bot.get_me()
+        mem = await bot.get_chat_member(ch.id, me.id)
+    except Exception as e:
+        raise ValueError(f"Не нашёл канал или бота в нём: {e}. Добавьте бота в канал админом и укажите канал снова.")
+    if mem.status not in ("administrator", "creator"):
+        raise ValueError("Бот не админ этого канала. Сделайте его админом и укажите канал снова.")
+    link = f"https://t.me/{ch.username}" if ch.username else (getattr(ch, "invite_link", None) or "")
+    if not link:
+        try:
+            link = await bot.export_chat_invite_link(ch.id)
+        except Exception:
+            raise ValueError("Канал приватный, а у бота нет права приглашать пользователей. "
+                             "Дайте боту это право (или сделайте у канала публичный @username).")
+    return str(ch.id), (ch.title or ch.username or "канал")[:60], link
+
+
 def mode_of(g):
     return (g["mode"] or "app") if "mode" in g.keys() else "app"
 
@@ -183,8 +218,79 @@ async def refresh_posts(bot: Bot, g):
 
 async def winners_rows(gid):
     return await db.fetchall(
-        "SELECT u.* FROM winners w JOIN users u ON u.id=w.user_id WHERE w.giveaway_id=?", (gid,)
+        "SELECT u.*, w.place FROM winners w JOIN users u ON u.id=w.user_id "
+        "WHERE w.giveaway_id=? ORDER BY w.place, w.rowid", (gid,)
     )
+
+
+def result_text(g, rows):
+    """Текст итогов: нумерованный список победителей."""
+    if rows:
+        wl = "\n".join(f"{i}. {mention(u)}" for i, u in enumerate(rows, 1))
+    else:
+        wl = "Участников не было 😔"
+    return f"🏁 <b>Итоги «{esc(g['title'])}»</b>\n\n{em('trophy')} Победители:\n{wl}"
+
+
+async def edit_posts(bot: Bot, g, result):
+    """Обновляет все опубликованные посты розыгрыша: текст розыгрыша + итоги."""
+    full = post_text(g) + "\n\n" + result
+    brief = post_text(g, brief=True) + "\n\n" + result  # без описания, если не влезает
+    for p in await db.fetchall("SELECT * FROM posts WHERE giveaway_id=?", (g["id"],)):
+        try:
+            try:
+                await bot.edit_message_text(full if plain_len(full) <= TEXT_MAX else brief,
+                                            chat_id=p["chat_id"], message_id=p["message_id"])
+            except TelegramBadRequest as e:
+                if "not modified" in str(e):
+                    continue
+                cap = full if plain_len(full) <= CAPTION_MAX else brief
+                if plain_len(cap) <= CAPTION_MAX:
+                    await bot.edit_message_caption(
+                        chat_id=p["chat_id"], message_id=p["message_id"], caption=cap)
+        except Exception:
+            logging.info("post edit failed")
+
+
+async def reroll_one(bot: Bot, gid, place):
+    """Переигрывает одно место: остальные победители остаются, пост обновляется сразу."""
+    g = await db.fetchone("SELECT * FROM giveaways WHERE id=?", (gid,))
+    if not g:
+        return {"error": "notfound"}
+    if g["status"] != "finished":
+        return {"error": "notfinished"}
+    cur = list(await winners_rows(gid))
+    old = next((u for u in cur if u["place"] == place), None)
+    if not old:
+        return {"error": "noplace"}
+    taken = {u["id"] for u in cur}
+    gone = {r["user_id"] for r in await db.fetchall("SELECT user_id FROM rerolled WHERE giveaway_id=?", (gid,))}
+    rows = await db.fetchall(
+        "SELECT u.* FROM participants p JOIN users u ON u.id=p.user_id WHERE p.giveaway_id=? AND u.banned=0",
+        (gid,))
+    pool = [u for u in rows if u["id"] not in taken and u["id"] not in gone]
+    if not pool:
+        return {"error": "nocandidates"}
+    new = rnd.choice(pool)
+    await db.execute("UPDATE winners SET user_id=? WHERE giveaway_id=? AND place=?", (new["id"], gid, place))
+    await db.execute("INSERT OR IGNORE INTO rerolled VALUES(?,?)", (gid, old["id"]))
+
+    result = result_text(g, list(await winners_rows(gid)))
+    await edit_posts(bot, g, result)
+    note = f"🔁 Переиграно место {place}. Новый победитель: {mention(new)}"
+    for p in await db.fetchall("SELECT * FROM posts WHERE giveaway_id=?", (gid,)):
+        try:
+            await bot.send_message(p["chat_id"], note, reply_to_message_id=p["message_id"])
+        except Exception:
+            pass
+    try:
+        await bot.send_message(
+            new["id"],
+            f"{em('party')} Вы победили в розыгрыше «{esc(g['title'])}» (место {place})!\n"
+            f"Приз: <b>{esc(g['prize'])}</b>\nОрганизатор свяжется с вами.")
+    except Exception:
+        pass
+    return {"ok": True, "place": place, "old": dict(old), "new": dict(new)}
 
 
 async def count(gid):
@@ -218,6 +324,7 @@ async def finish(bot: Bot, gid, reroll=False):
     if not g:
         return None
     await db.execute("DELETE FROM winners WHERE giveaway_id=?", (gid,))
+    await db.execute("DELETE FROM rerolled WHERE giveaway_id=?", (gid,))
     rows = await db.fetchall(
         "SELECT u.* FROM participants p JOIN users u ON u.id=p.user_id "
         "WHERE p.giveaway_id=? AND u.banned=0",
@@ -225,14 +332,10 @@ async def finish(bot: Bot, gid, reroll=False):
     )
     picked = rnd.sample(list(rows), min(g["winners"], len(rows)))
     await db.execute("UPDATE giveaways SET status='finished' WHERE id=?", (gid,))
-    for u in picked:
-        await db.execute("INSERT INTO winners VALUES(?,?)", (gid, u["id"]))
+    for i, u in enumerate(picked, 1):
+        await db.execute("INSERT INTO winners(giveaway_id,user_id,place) VALUES(?,?,?)", (gid, u["id"], i))
 
-    if picked:
-        wl = "\n".join(f"{i}. {mention(u)}" for i, u in enumerate(picked, 1))
-    else:
-        wl = "Участников не было 😔"
-    result = f"🏁 <b>Итоги «{esc(g['title'])}»</b>\n\n{em('trophy')} Победители:\n{wl}"
+    result = result_text(g, picked)
 
     for u in picked:
         try:
@@ -244,20 +347,8 @@ async def finish(bot: Bot, gid, reroll=False):
         except Exception:
             pass
 
+    await edit_posts(bot, g, result)
     for p in await db.fetchall("SELECT * FROM posts WHERE giveaway_id=?", (gid,)):
-        full = post_text(g) + "\n\n" + result
-        brief = post_text(g, brief=True) + "\n\n" + result  # без описания, если не влезает
-        try:
-            try:
-                await bot.edit_message_text(full if plain_len(full) <= TEXT_MAX else brief,
-                                            chat_id=p["chat_id"], message_id=p["message_id"])
-            except Exception:
-                cap = full if plain_len(full) <= CAPTION_MAX else brief
-                if plain_len(cap) <= CAPTION_MAX:
-                    await bot.edit_message_caption(
-                        chat_id=p["chat_id"], message_id=p["message_id"], caption=cap)
-        except Exception:
-            logging.info("post edit failed")
         try:
             await bot.send_message(p["chat_id"], result, reply_to_message_id=p["message_id"])
         except Exception:
@@ -275,6 +366,6 @@ async def finish(bot: Bot, gid, reroll=False):
 
 
 async def delete_giveaway(gid):
-    for t in ("participants", "winners", "posts"):
+    for t in ("participants", "winners", "posts", "rerolled"):
         await db.execute(f"DELETE FROM {t} WHERE giveaway_id=?", (gid,))
     await db.execute("DELETE FROM giveaways WHERE id=?", (gid,))

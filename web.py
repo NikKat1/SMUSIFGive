@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl
 
 from aiohttp import web
 
+import adminweb
 import config
 import core
 import db
@@ -59,15 +60,16 @@ def check_captcha(uid, token, answer):
         return False
 
 
-def rate_ok(uid):
+def rate_ok(uid, limit=12):
     now = time.time()
-    hits = [t for t in HITS.get(uid, []) if now - t < 60]
+    key = (uid, limit)  # у админ-панели (больший лимит) свой счётчик, обычные запросы не затрагиваются
+    hits = [t for t in HITS.get(key, []) if now - t < 60]
     hits.append(now)
-    HITS[uid] = hits
-    return len(hits) <= 12
+    HITS[key] = hits
+    return len(hits) <= limit
 
 
-async def _auth(request):
+async def _auth(request, limit=12):
     try:
         data = await request.json()
     except Exception:
@@ -75,7 +77,7 @@ async def _auth(request):
     user = verify_init(data.get("initData", ""))
     if not user:
         raise web.HTTPUnauthorized(text="bad init data")
-    if not rate_ok(user["id"]):
+    if not rate_ok(user["id"], limit):
         raise web.HTTPTooManyRequests()
     await db.upsert_user(user["id"], user.get("username"), " ".join(
         x for x in (user.get("first_name"), user.get("last_name")) if x))
@@ -136,7 +138,7 @@ async def api_list(request):
             "active": g["status"] == "active" and g["ends"] > now, "joined": bool(joined),
             "participants": await core.count(g["id"]), "mode": core.mode_of(g),
             "has_photo": bool(g["photo"])})
-    return web.json_response({"items": out})
+    return web.json_response({"items": out, "is_admin": await core.is_admin(user["id"])})
 
 
 async def api_join(request):
@@ -179,14 +181,20 @@ async def photo(request):
     return web.FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
 
+async def admin_js(request):
+    return web.FileResponse(os.path.join(HERE, "webapp", "admin.js"), headers={"Cache-Control": "no-cache"})
+
+
 async def index(request):
     return web.FileResponse(os.path.join(HERE, "webapp", "index.html"))
 
 
 def create_app(bot):
-    app = web.Application()
+    app = web.Application(client_max_size=12 * 1024 * 1024)  # картинки из админ-панели
     app["bot"] = bot
     app.router.add_get("/", index)
+    app.router.add_get("/admin.js", admin_js)
+    adminweb.setup(app, _auth)
     app.router.add_get("/health", lambda r: web.Response(text="ok"))
     app.router.add_post("/api/giveaway", api_giveaway)
     app.router.add_post("/api/join", api_join)

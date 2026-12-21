@@ -26,34 +26,39 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;-webki
 /* ---------- детали розыгрыша: ровно один экран ---------- */
 .detail{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;animation:in .3s ease}
 @keyframes in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-.hero{position:relative;flex:1 1 auto;min-height:110px;border-radius:var(--r);overflow:hidden;
-background:linear-gradient(135deg,#2a2150,#3b2370 55%,#5a2a86);border:1px solid var(--line);display:flex;align-items:flex-end}
+.scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:12px;
+-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:4px}
+.scroll>*{flex-shrink:0}
+.hero{position:relative;flex:0 0 auto;height:clamp(150px,30vh,280px);border-radius:var(--r);overflow:hidden;
+background:linear-gradient(135deg,#2a2150,#3b2370 55%,#5a2a86);border:1px solid var(--line)}
 .hero .cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .4s}
 .hero .cover.on{opacity:1}
 .hero .glow{position:absolute;inset:0;display:grid;place-items:center;font-size:clamp(54px,16vh,96px);
 filter:drop-shadow(0 10px 30px rgba(139,123,255,.55))}
-.hero .shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,8,14,.45) 0%,rgba(8,8,14,0) 32%,rgba(8,8,14,.88) 100%)}
-.hero h1{position:relative;width:100%;padding:14px 16px;font-size:clamp(20px,6vw,27px);line-height:1.15;font-weight:800;
-overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 2px 14px rgba(0,0,0,.5)}
+.hero .shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,8,14,.45) 0%,rgba(8,8,14,0) 35%,rgba(8,8,14,.35) 100%)}
+.title{font-size:clamp(20px,6vw,26px);line-height:1.2;font-weight:800;overflow-wrap:anywhere;word-break:break-word;padding:0 4px}
 .chip{position:absolute;top:10px;left:10px;z-index:2;padding:7px 12px;border-radius:99px;font-size:13px;font-weight:600;
 background:rgba(12,12,20,.55);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 .chip:active{transform:scale(.96)}
 .badge{position:absolute;top:10px;right:10px;z-index:2;padding:6px 11px;border-radius:99px;font-size:12px;font-weight:700;
 background:rgba(12,12,20,.55);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 .badge.live{color:#c9c1ff}.badge.in{color:var(--ok)}.badge.end{color:var(--mut)}
-.desc{flex:0 0 auto;color:var(--mut);font-size:14px;line-height:1.35;overflow-wrap:anywhere;
-display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding:0 4px}
-.info{flex:0 0 auto;display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:8px}
+.descw{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.desc{color:var(--mut);font-size:14.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;
+display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;padding:0 4px;width:100%}
+.desc.open{display:block;-webkit-line-clamp:unset;overflow:visible}
+.more{color:var(--ac);font-size:14px;font-weight:600;padding:4px;margin-left:0}.more[hidden]{display:none}
+.info{flex:0 0 auto;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .cell{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:9px 10px;min-width:0}
 .cell small{display:block;color:var(--mut);font-size:10.5px;text-transform:uppercase;letter-spacing:.09em}
-.cell b{display:block;margin-top:1px;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cell.pr{background:linear-gradient(135deg,rgba(139,123,255,.16),rgba(194,123,255,.1));border-color:rgba(139,123,255,.3)}
+.cell b{display:block;margin-top:1px;font-size:15px;line-height:1.3;overflow-wrap:anywhere;word-break:break-word}
+.cell.pr{grid-column:1/-1;background:linear-gradient(135deg,rgba(139,123,255,.16),rgba(194,123,255,.1));border-color:rgba(139,123,255,.3)}
 .timer{flex:0 0 auto;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .t{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:7px 2px;text-align:center}
 .t b{display:block;font-size:clamp(19px,6vw,24px);line-height:1.15;font-variant-numeric:tabular-nums}
 .t span{font-size:10.5px;color:var(--mut)}
 .until{flex:0 0 auto;text-align:center;color:var(--mut);font-size:12px;margin-top:-4px}
-.win{flex:0 1 auto;max-height:22vh;overflow-y:auto;background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:10px 14px}
+.win{flex:0 0 auto;background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:10px 14px}
 .win b{font-size:13px;color:var(--mut)}.win div{padding:3px 0;overflow-wrap:anywhere}
 
 /* ---------- действие ---------- */
@@ -86,8 +91,8 @@ animation:in .3s ease;transition:transform .12s,border-color .12s;text-align:lef
 .thumb{flex:0 0 64px;height:64px;border-radius:14px;background:linear-gradient(135deg,#2a2150,#5a2a86);overflow:hidden;display:grid;place-items:center;font-size:28px}
 .thumb img{width:100%;height:100%;object-fit:cover}
 .item .tx{flex:1;min-width:0}
-.item b{display:block;font-size:16px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.item .sub{margin-top:3px;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:16px;line-height:1.25;overflow:hidden;overflow-wrap:anywhere}
+.item .sub{margin-top:3px;font-size:13.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .item .meta{margin-top:2px;color:var(--mut);font-size:12px}
 .tag{flex:0 0 auto;font-size:11px;font-weight:700;padding:4px 9px;border-radius:99px;border:1px solid var(--line);color:var(--mut)}
 .tag.live{color:#c9c1ff;border-color:rgba(139,123,255,.5)}.tag.in{color:var(--ok);border-color:rgba(76,217,138,.5)}
@@ -95,7 +100,7 @@ animation:in .3s ease;transition:transform .12s,border-color .12s;text-align:lef
 .state{margin:auto;text-align:center;padding:24px;color:var(--mut)}.state.err{color:var(--err)}
 .sk{flex:1;border-radius:var(--r);background:linear-gradient(90deg,var(--card),#1b1b28,var(--card));background-size:200% 100%;animation:sh 1.2s infinite}
 @keyframes sh{to{background-position:-200% 0}}
-@media (max-height:640px){.desc{display:none}.hero{min-height:80px}.t{padding:5px 2px}.btn,.pill{min-height:48px}}
+@media (max-height:640px){.hero{height:120px}.t{padding:5px 2px}.btn,.pill{min-height:48px}}
 </style>
 </head>
 <body>
@@ -169,15 +174,15 @@ function render() {
     ? (s.winners_list.length ? `<div class="win"><b>🏆 Победители</b>${s.winners_list.map(w => `<div>${esc(w)}</div>`).join('')}</div>` : '')
     : `<div class="timer"><div class="t"><b>00</b><span>дн</span></div><div class="t"><b>00</b><span>час</span></div><div class="t"><b>00</b><span>мин</span></div><div class="t"><b>00</b><span>сек</span></div></div>
        <div class="until">Итоги: ${esc(s.ends_text)} МСК</div>`;
-  app.innerHTML = `<div class="detail">
+  app.innerHTML = `<div class="detail"><div class="scroll">
     <div class="hero">
       ${s.has_photo ? `<img class="cover" src="/photo/${esc(gid)}" alt="" onload="this.classList.add('on')" onerror="this.remove()">` : ''}
       <div class="glow" ${s.has_photo ? 'style="display:none"' : ''}>🎁</div>
       <div class="shade"></div>
       <button class="chip" id="back">‹ Все розыгрыши</button>${badge}
-      <h1>${esc(s.title)}</h1>
     </div>
-    ${s.description ? `<div class="desc">${esc(s.description)}</div>` : ''}
+    <h1 class="title">${esc(s.title)}</h1>
+    ${s.description ? `<div class="descw"><div class="desc" id="desc">${esc(s.description)}</div><button class="more" id="more" hidden>Показать полностью ▾</button></div>` : ''}
     ${s.req && !ended && !s.joined ? `<div class="cond">📢 Условие: подписка на <b>${esc(s.req.title)}</b></div>` : ''}
     <div class="info">
       <div class="cell pr"><small>Приз</small><b>${esc(s.prize)}</b></div>
@@ -185,11 +190,17 @@ function render() {
       <div class="cell"><small>Победители</small><b>${s.winners}</b></div>
     </div>
     ${middle}
+    </div>
     <div class="action">${action}<div id="msg" class="msg"></div></div>
   </div>`;
   // картинка загрузилась — прячем заглушку
   const img = app.querySelector('.cover'); if (img) img.addEventListener('load', () => { const g = app.querySelector('.glow'); if (g) g.style.display = 'none'; });
   $('#back').onclick = showList; backBtn(true);
+  const dsc = $('#desc'), more = $('#more');
+  if (dsc && more) {
+    if (dsc.scrollHeight > dsc.clientHeight + 2) more.hidden = false;
+    more.onclick = () => { const o = dsc.classList.toggle('open'); more.textContent = o ? 'Свернуть ▴' : 'Показать полностью ▾'; };
+  }
   clearInterval(timer);
   if (s.active) { tick(); timer = setInterval(tick, 1000); }
   const go = $('#go'); if (go) go.onclick = join;

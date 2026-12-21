@@ -233,19 +233,19 @@ async def do_delete(c: CallbackQuery):
 async def new(c: CallbackQuery, state: FSMContext):
     await state.set_state(New.title)
     await c.answer()
-    await show(c, "➕ <b>Новый розыгрыш</b>\n\nВведите название (до 60 символов):", CANCEL)
+    await show(c, "➕ <b>Новый розыгрыш</b>\n\nВведите название (до 100 символов):", CANCEL)
 
 
 @router.message(New.title, F.text)
 async def n_title(m: Message, state: FSMContext):
-    await state.update_data(title=m.text[:60])
+    await state.update_data(title=m.text[:100])
     await state.set_state(New.desc)
-    await m.answer("Описание (или «-» чтобы пропустить, до 600 символов):", reply_markup=CANCEL)
+    await m.answer("Описание (или «-» чтобы пропустить, до 3000 символов):", reply_markup=CANCEL)
 
 
 @router.message(New.desc, F.text)
 async def n_desc(m: Message, state: FSMContext):
-    await state.update_data(desc="" if m.text.strip() == "-" else m.text[:600])
+    await state.update_data(desc="" if m.text.strip() == "-" else m.text[:3000])
     await state.set_state(New.prize)
     await m.answer("Что за приз? (до 100 символов):", reply_markup=CANCEL)
 

@@ -1,6 +1,7 @@
 import html
 import logging
 import random
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -13,6 +14,13 @@ import db
 
 MSK = timezone(timedelta(hours=3))
 esc = html.escape
+CAPTION_MAX = 1024   # лимит подписи к фото в Telegram
+TEXT_MAX = 4096      # лимит обычного сообщения
+
+
+def plain_len(s):
+    """Длина текста так, как её считает Telegram (без HTML-тегов)."""
+    return len(html.unescape(re.sub(r"<[^>]+>", "", s)))
 rnd = random.SystemRandom()
 
 
@@ -58,9 +66,9 @@ def mention(u):
     return s
 
 
-def post_text(g):
+def post_text(g, brief=False):
     parts = [f"{em('gift')} <b>{esc(g['title'])}</b>"]
-    if g["description"]:
+    if g["description"] and not brief:
         parts.append(esc(g["description"]))
     parts.append(
         f"{em('trophy')} Приз: <b>{esc(g['prize'])}</b>\n"
@@ -145,7 +153,10 @@ async def _try_kb(g, fn):
 async def send_card(bot: Bot, g, chat):
     text = post_text(g)
     if g["photo"]:
-        return await _try_kb(g, lambda kb: bot.send_photo(chat, g["photo"], caption=text, reply_markup=kb))
+        if plain_len(text) <= CAPTION_MAX:
+            return await _try_kb(g, lambda kb: bot.send_photo(chat, g["photo"], caption=text, reply_markup=kb))
+        # длинный текст не влезает в подпись: картинка отдельно, текст с кнопкой — следом
+        await bot.send_photo(chat, g["photo"])
     return await _try_kb(g, lambda kb: bot.send_message(chat, text, reply_markup=kb))
 
 
@@ -234,14 +245,17 @@ async def finish(bot: Bot, gid, reroll=False):
             pass
 
     for p in await db.fetchall("SELECT * FROM posts WHERE giveaway_id=?", (gid,)):
-        new = post_text(g) + "\n\n" + result
+        full = post_text(g) + "\n\n" + result
+        brief = post_text(g, brief=True) + "\n\n" + result  # без описания, если не влезает
         try:
             try:
-                await bot.edit_message_text(new, chat_id=p["chat_id"], message_id=p["message_id"])
+                await bot.edit_message_text(full if plain_len(full) <= TEXT_MAX else brief,
+                                            chat_id=p["chat_id"], message_id=p["message_id"])
             except Exception:
-                await bot.edit_message_caption(
-                    chat_id=p["chat_id"], message_id=p["message_id"], caption=new[:1024]
-                )
+                cap = full if plain_len(full) <= CAPTION_MAX else brief
+                if plain_len(cap) <= CAPTION_MAX:
+                    await bot.edit_message_caption(
+                        chat_id=p["chat_id"], message_id=p["message_id"], caption=cap)
         except Exception:
             logging.info("post edit failed")
         try:

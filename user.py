@@ -47,9 +47,11 @@ async def card(target: Message, gid, uid, auto=False):
     text = core.post_text(g)
     if g["status"] != "active":
         text += "\n\n🏁 Розыгрыш завершён"
-    if g["photo"]:
+    if g["photo"] and core.plain_len(text) <= core.CAPTION_MAX:
         await target.answer_photo(g["photo"], caption=text, reply_markup=kb)
     else:
+        if g["photo"]:  # длинный текст не влезает в подпись к фото
+            await target.answer_photo(g["photo"])
         await target.answer(text, reply_markup=kb)
 
 

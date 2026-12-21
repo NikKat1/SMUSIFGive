@@ -83,6 +83,7 @@ background:var(--card);border:1px solid var(--line)}
 
 /* ---------- список ---------- */
 .head{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:4px 4px 12px}
+.adm-open{padding:8px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:14px;font-weight:700}
 .head h2{font-size:24px;font-weight:800}.head span{color:var(--mut);font-size:12px;letter-spacing:.18em;text-transform:uppercase}
 .list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-bottom:6px;-webkit-overflow-scrolling:touch}
 .item{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:10px;
@@ -128,6 +129,14 @@ async function api(path, body) {
 const buzz = t => { try { tg.HapticFeedback.notificationOccurred(t); } catch (e) {} };
 const note = (t, c) => { const m = $('#msg'); if (m) { m.className = 'msg ' + (c || ''); m.textContent = t; } };
 const state = (t, c) => { app.innerHTML = `<div class="state ${c || ''}">${t}</div>`; };
+/* админ-панель: скрипт подгружается только админам (сервер всё равно проверяет права) */
+function openAdminPanel() {
+  if (window.AdminPanel) return window.AdminPanel.open();
+  const s = document.createElement('script'); s.src = '/admin.js?v=1';
+  s.onload = () => window.AdminPanel && window.AdminPanel.open();
+  s.onerror = () => { try { tg.showAlert('Не удалось загрузить админ-панель'); } catch (e) {} };
+  document.head.appendChild(s);
+}
 function backBtn(show) { try { show ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) {} }
 
 /* ---------- список ---------- */
@@ -137,7 +146,7 @@ async function showList() {
   try {
     const r = await api('/api/list', {});
     const tag = g => !g.active ? '<span class="tag">Завершён</span>' : g.joined ? '<span class="tag in">Участвую</span>' : '<span class="tag live">Идёт</span>';
-    app.innerHTML = `<div class="head"><h2>Розыгрыши</h2><span>SmusifGive</span></div><div class="list">` +
+    app.innerHTML = `<div class="head"><h2>Розыгрыши</h2>${r.is_admin ? '<button class="adm-open" id="admopen">⚙️ Админ</button>' : '<span>SmusifGive</span>'}</div><div class="list">` +
       (r.items.length ? r.items.map(g => `
         <button class="item" data-id="${g.id}">
           <div class="thumb">${g.has_photo ? `<img src="/photo/${g.id}" alt="" onerror="this.parentNode.textContent='🎁'">` : '🎁'}</div>
@@ -145,6 +154,8 @@ async function showList() {
           <div class="meta">👥 ${g.participants} · до ${esc(g.ends_text)}</div></div>${tag(g)}
         </button>`).join('') : '<div class="empty"><i>🎁</i>Пока нет розыгрышей</div>') + '</div>';
     app.querySelectorAll('.item').forEach(el => el.onclick = () => { gid = el.dataset.id; load(); });
+    const ao = $('#admopen'); if (ao) ao.onclick = openAdminPanel;
+    if (r.is_admin && qs.get('admin') && !window.__admAuto) { window.__admAuto = 1; openAdminPanel(); }
   } catch (e) { state('Не удалось загрузить. Попробуйте позже.', 'err'); }
 }
 
